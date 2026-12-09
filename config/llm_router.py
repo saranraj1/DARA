@@ -6,6 +6,7 @@ All methods are async. All responses are cached by prompt hash.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
@@ -64,8 +65,9 @@ class LLMRouter:
         # Local Ollama (OpenAI-compatible)
         self._ollama = AsyncOpenAI(
             api_key="ollama",
-            base_url=str(settings.ollama_base_url) + "/v1",
+            base_url=str(settings.ollama_base_url).rstrip("/") + "/v1",
         )
+        self._rate_lock = asyncio.Lock()
 
         # Gemini
         if genai is not None and getattr(settings, "google_api_key", None):
@@ -118,11 +120,14 @@ class LLMRouter:
             RuntimeError: If all providers are exhausted.
         """
         # 1. Cache lookup
-        cache_key = self._build_cache_key(prompt, system, temperature)
-        cached = await self._get_cache(cache_key)
-        if cached:
-            logger.debug("LLM cache hit", extra={"cache_key": cache_key[:16]})
-            return cached
+        cache_key = self._build_cache_key(
+            prompt, system, temperature, priority=priority, max_tokens=max_tokens
+        )
+        if cache_ttl != 0:
+            cached = await self._get_cache(cache_key)
+            if cached:
+                logger.debug("LLM cache hit", extra={"cache_key": cache_key[:16]})
+                return cached
 
         # 2. Route by priority
         provider_chain = self._get_provider_chain(priority)
@@ -130,12 +135,14 @@ class LLMRouter:
 
         for provider_name in provider_chain:
             provider = self._providers[provider_name]
-            if provider.is_rate_limited():
-                logger.info(
-                    "Provider rate-limited, skipping",
-                    extra={"provider": provider_name},
-                )
-                continue
+            async with self._rate_lock:
+                if provider.is_rate_limited():
+                    logger.info(
+                        "Provider rate-limited, skipping",
+                        extra={"provider": provider_name},
+                    )
+                    continue
+                provider.record_request()
 
             try:
                 logger.info(
@@ -145,11 +152,11 @@ class LLMRouter:
                 result = await self._call_provider(
                     provider_name, prompt, system, temperature, max_tokens
                 )
-                provider.record_request()
 
                 # Cache the result
-                ttl = cache_ttl or self._settings.llm_cache_ttl_seconds
-                await self._set_cache(cache_key, result, ttl)
+                ttl = self._settings.llm_cache_ttl_seconds if cache_ttl is None else cache_ttl
+                if ttl > 0:
+                    await self._set_cache(cache_key, result, ttl)
 
                 # Emit cost + token metrics
                 self._emit_cost_metrics(provider_name, prompt, result)
@@ -180,37 +187,37 @@ class LLMRouter:
         ) from last_error
 
     async def embed(self, text: str) -> list[float]:
-        """
-        Generate text embeddings using sentence-transformers (local, no API call).
-        Falls back to HuggingFace API if local model not available.
-        """
-        from sentence_transformers import SentenceTransformer  # lazy import
+        """Generate text embeddings without blocking the async event loop."""
+        from sentence_transformers import SentenceTransformer
 
-        # Lazy-load model (downloaded once, cached locally)
         if not hasattr(self, "_embed_model"):
             logger.info(
                 "Loading embedding model",
                 extra={"model": self._settings.embedding_model},
             )
-            self._embed_model = SentenceTransformer(self._settings.embedding_model)
+            self._embed_model = await asyncio.to_thread(
+                SentenceTransformer, self._settings.embedding_model
+            )
 
-        vector: list[float] = self._embed_model.encode(text).tolist()  # type: ignore
-        return vector
+        vector = await asyncio.to_thread(self._embed_model.encode, text)
+        return vector.tolist()  # type: ignore
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        """Batch embed multiple texts efficiently."""
-        from sentence_transformers import SentenceTransformer  # lazy import
+        """Batch embed multiple texts without blocking the event loop."""
+        from sentence_transformers import SentenceTransformer
 
         if not hasattr(self, "_embed_model"):
-            self._embed_model = SentenceTransformer(self._settings.embedding_model)
+            self._embed_model = await asyncio.to_thread(
+                SentenceTransformer, self._settings.embedding_model
+            )
 
-        batch_size = self._settings.embedding_batch_size
+        batch_size = getattr(self._settings, "embedding_batch_size", 32)
         all_vectors: list[list[float]] = []
 
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
-            vectors = self._embed_model.encode(batch).tolist()  # type: ignore
-            all_vectors.extend(vectors)
+            vectors = await asyncio.to_thread(self._embed_model.encode, batch)
+            all_vectors.extend(vectors.tolist())  # type: ignore
 
         return all_vectors
 
@@ -257,6 +264,11 @@ class LLMRouter:
             logger.debug("_emit_cost_metrics failed (non-blocking): %s", e)
 
     def _get_provider_chain(self, priority: str) -> list[str]:
+        llm_mode = getattr(self._settings, "llm_mode", "groq")
+        if llm_mode == "local":
+            return ["ollama", "groq", "gemini_flash"]
+        if llm_mode == "gemini":
+            return ["gemini_flash", "gemini_pro", "groq", "ollama"]
         chains: dict[str, list[str]] = {
             "high": ["groq", "gemini_pro", "gemini_flash", "ollama"],
             "normal": ["groq", "gemini_flash", "ollama"],
@@ -296,8 +308,11 @@ class LLMRouter:
             return str(response.choices[0].message.content)
 
         elif provider_name == "gemini_flash":
+            if self._gemini_flash is None or genai is None:
+                raise RuntimeError("Gemini Flash model is not configured")
             full_prompt = f"{system}\n\n{prompt}"
-            response = self._gemini_flash.generate_content(
+            response = await asyncio.to_thread(
+                self._gemini_flash.generate_content,
                 full_prompt,
                 generation_config=genai.GenerationConfig(  # type: ignore
                     temperature=temperature,
@@ -307,8 +322,11 @@ class LLMRouter:
             return str(response.text)
 
         elif provider_name == "gemini_pro":
+            if self._gemini_pro is None or genai is None:
+                raise RuntimeError("Gemini Pro model is not configured")
             full_prompt = f"{system}\n\n{prompt}"
-            response = self._gemini_pro.generate_content(
+            response = await asyncio.to_thread(
+                self._gemini_pro.generate_content,
                 full_prompt,
                 generation_config=genai.GenerationConfig(  # type: ignore
                     temperature=temperature,
@@ -319,16 +337,29 @@ class LLMRouter:
 
         raise ValueError(f"Unknown provider: {provider_name}")
 
-    def _build_cache_key(self, prompt: str, system: str, temperature: float) -> str:
-        content = f"{system}|||{prompt}|||{temperature}"
+    def _build_cache_key(
+        self,
+        prompt: str,
+        system: str,
+        temperature: float,
+        priority: str = "normal",
+        max_tokens: int = 2048,
+    ) -> str:
+        llm_mode = getattr(self._settings, "llm_mode", "groq")
+        content = f"{llm_mode}|||{priority}|||{max_tokens}|||{system}|||{prompt}|||{temperature}"
         return f"llm:cache:{hashlib.sha256(content.encode()).hexdigest()}"
 
     async def _get_cache(self, key: str) -> str | None:
         if self._cache is None:
             return None
         try:
-            value = await self._cache.get(key)
-            return value.decode() if value else None
+            if callable(getattr(type(self._cache), "get_cached", None)):
+                value = await self._cache.get_cached(key)
+            else:
+                value = await self._cache.get(key)
+            if value is None:
+                return None
+            return value.decode() if isinstance(value, bytes) else str(value)
         except Exception:
             return None
 
@@ -336,7 +367,10 @@ class LLMRouter:
         if self._cache is None:
             return
         try:
-            await self._cache.setex(key, ttl, value)
+            if callable(getattr(type(self._cache), "set_cached", None)):
+                await self._cache.set_cached(key, value, ttl=ttl)
+            else:
+                await self._cache.setex(key, ttl, value)
         except Exception as e:
             logger.warning("Cache write failed", extra={"error": str(e)})
 

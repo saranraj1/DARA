@@ -144,16 +144,8 @@ class PatternMemory:
         """Track rejected fixes. Lowers success_rate for this pattern."""
         try:
             pg = self._get_pg()
-            t = await pg.get_fix_template(error_class=error_class, service=None)
-            if t:
-                await pg.upsert_pattern({
-                    "error_class": error_class,
-                    "service": None,
-                    "root_cause_pattern": root_cause[:500],
-                    "fix_strategy": "human_escalation",
-                    "confidence_threshold": 0.0,
-                    "example_fix": f"REJECTED: {failure_reason[:200]}",
-                })
+            if callable(getattr(type(pg), "record_pattern_failure", None)):
+                await pg.record_pattern_failure(error_class=error_class)
             logger.info(
                 "PatternMemory: recorded failure for %s (fix_id=%s) reason=%s",
                 error_class, fix_id, failure_reason[:80],
@@ -163,7 +155,10 @@ class PatternMemory:
             # FLAW-4 fix: same safe scheduling as record_success
             try:
                 from agents.memory_consolidation import get_consolidation_agent
-                consolidation = get_consolidation_agent(postgres=self._pg)
+                consolidation = get_consolidation_agent(
+                    neo4j=getattr(self, '_neo4j', None),
+                    postgres=self._pg,
+                )
                 _schedule_consolidation(
                     consolidation.on_fix_rejected(
                         error={"error_class": error_class},

@@ -56,7 +56,10 @@ class QdrantStore:
             logger.info("Created Qdrant collection", extra={"collection": ERROR_COLLECTION})
 
     async def close(self) -> None:
+        global _qdrant_instance
         await self._client.close()
+        if _qdrant_instance is self:
+            _qdrant_instance = None
 
     # ─── Code Chunk Operations ───────────────────────────────
 
@@ -108,7 +111,7 @@ class QdrantStore:
             {
                 "score": point.score,
                 "chunk_id": str(point.id),
-                **point.payload,  # type: ignore
+                **(point.payload or {}),
             }
             for point in results.points
         ]
@@ -172,7 +175,7 @@ class QdrantStore:
             {
                 "score": point.score,
                 "error_id": str(point.id),
-                **point.payload,  # type: ignore
+                **(point.payload or {}),
             }
             for point in results.points
         ]

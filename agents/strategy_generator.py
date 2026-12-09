@@ -229,7 +229,7 @@ OUTPUT FORMAT (strict JSON array, no markdown):
 ]"""
 
     def _parse_variants(
-        self, raw: str, error_class: str, n_variants: int
+        self, raw: str, error_class: str, n_variants: int, *, _allow_regex: bool = True
     ) -> list[dict]:
         """Parse LLM JSON response into variant dicts. Robust to markdown wrapping."""
         if not raw:
@@ -252,14 +252,17 @@ OUTPUT FORMAT (strict JSON array, no markdown):
                         })
                 return valid
         except json.JSONDecodeError as e:
-            # Try to extract JSON array from mixed response
-            import re
-            match = re.search(r"\[.*\]", text, re.DOTALL)
-            if match:
-                try:
-                    return self._parse_variants(match.group(0), error_class, n_variants)
-                except Exception:
-                    pass
+            # Try to extract JSON array from mixed response (guarded against self-recursion)
+            if _allow_regex:
+                import re
+                match = re.search(r"\[.*\]", text, re.DOTALL)
+                if match and match.group(0).strip() != text:
+                    try:
+                        return self._parse_variants(
+                            match.group(0), error_class, n_variants, _allow_regex=False
+                        )
+                    except Exception:
+                        pass
             logger.warning("StrategyGenerator: JSON parse failed: %s", e)
         return []
 
@@ -298,22 +301,24 @@ OUTPUT FORMAT (strict JSON array, no markdown):
         return saved
 
     async def _fetch_failure_history(self, error_class: str) -> list[str]:
-        """Fetch recent rejection reasons from pipeline_runs for this error class."""
+        """Fetch recent rejection reasons from fixes for this error class."""
         try:
+            from datetime import datetime, timedelta, timezone
             from sqlalchemy import text
             pg = self._get_pg()
+            cutoff = datetime.now(timezone.utc) - timedelta(days=14)
             sql = text("""
-                SELECT pr.fix_explanation
-                FROM pipeline_runs pr
-                JOIN errors e ON e.id = pr.error_id
+                SELECT COALESCE(NULLIF(f.reviewer_notes, ''), f.fix_explanation)
+                FROM fixes f
+                JOIN errors e ON e.id = f.error_id
                 WHERE e.error_class = :ec
-                  AND pr.outcome    = 'rejected'
-                  AND pr.started_at > NOW() - INTERVAL '14 days'
-                ORDER BY pr.started_at DESC
+                  AND f.outcome    = 'rejected'
+                  AND f.created_at > :cutoff
+                ORDER BY f.created_at DESC
                 LIMIT 5
             """)
             async with pg.session() as sess:
-                rows = (await sess.execute(sql, {"ec": error_class})).all()
+                rows = (await sess.execute(sql, {"ec": error_class, "cutoff": cutoff})).all()
             return [r[0] for r in rows if r[0]]
         except Exception:
             return []
@@ -324,12 +329,12 @@ OUTPUT FORMAT (strict JSON array, no markdown):
             from sqlalchemy import text
             pg = self._get_pg()
             sql = text("""
-                SELECT pr.fix_explanation
-                FROM pipeline_runs pr
-                JOIN errors e ON e.id = pr.error_id
+                SELECT f.fix_explanation
+                FROM fixes f
+                JOIN errors e ON e.id = f.error_id
                 WHERE e.error_class = :ec
-                  AND pr.outcome    = 'accepted'
-                ORDER BY pr.started_at DESC
+                  AND f.outcome IN ('accepted', 'auto_merged')
+                ORDER BY f.created_at DESC
                 LIMIT 3
             """)
             async with pg.session() as sess:

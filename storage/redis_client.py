@@ -43,7 +43,10 @@ class RedisClient:
             return False
 
     async def close(self) -> None:
+        global _redis_instance
         await self._client.aclose()
+        if _redis_instance is self:
+            _redis_instance = None
 
     # ─── Task Queue ──────────────────────────────────────────
 
@@ -111,12 +114,12 @@ class RedisClient:
         self, key: str, window_seconds: int = 60
     ) -> int:
         """
-        Atomic increment + expire for sliding window rate limiting.
+        Atomic increment + expire (only on first hit) for rate limiting.
         Returns the current count in the window.
         """
         pipe = self._client.pipeline()
-        await pipe.incr(key)
-        await pipe.expire(key, window_seconds)
+        pipe.incr(key)
+        pipe.expire(key, window_seconds, nx=True)
         results = await pipe.execute()
         return int(results[0])
 

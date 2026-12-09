@@ -34,6 +34,7 @@ class LLMSettings(BaseSettings):
     # HuggingFace
     huggingface_api_token: str = Field(default="")
     embedding_model: str = Field(default="all-mpnet-base-v2")
+    embedding_batch_size: int = Field(default=32, ge=1, le=512)
 
 
 class DatabaseSettings(BaseSettings):
@@ -87,11 +88,14 @@ class GitHubSettings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def known_repos_map(self) -> dict[str, str]:
-        """Parse KNOWN_GITHUB_REPOS JSON into a usable dict."""
+        """Return KNOWN_GITHUB_REPOS normalized as dict[str, str]."""
         import json as _json
+        raw = self.known_github_repos
+        if isinstance(raw, dict):
+            return {str(k): str(v) for k, v in raw.items()}
         try:
-            parsed = _json.loads(self.known_github_repos)
-            return parsed if isinstance(parsed, dict) else {}
+            parsed = _json.loads(raw)
+            return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
         except (ValueError, TypeError):
             return {}
 
@@ -171,6 +175,8 @@ class PipelineSettings(BaseSettings):
     max_context_tokens: int = Field(default=8000, ge=1000, le=32000)
     max_pipeline_retries: int = Field(default=3, ge=1, le=10)
     sandbox_timeout_seconds: int = Field(default=120, ge=10, le=600)
+    sandbox_image: str = Field(default="dara-sandbox:latest")
+    workspace_mirror_dir: str = Field(default="/var/lib/dara/repos")
     max_files_for_auto_merge: int = Field(default=1)
     max_lines_for_auto_merge: int = Field(default=15)
     llm_cache_ttl_seconds: int = Field(default=3600)
@@ -240,7 +246,11 @@ class Settings(
         description="Max requests per minute per API key (sliding window)",
     )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(default="INFO")
-    cors_origins: list[str] = Field(default=["http://localhost:3000"])
+    cors_origins: list[str] = Field(default=["http://localhost:3000", "http://localhost:8082"])
+    allow_unauth_dev: bool = Field(
+        default=False,
+        description="Explicit opt-in to disable auth in local development only",
+    )
 
     # ── Phase 4: Auth ─────────────────────────────────────────
     admin_username: str = Field(default="dara", description="Admin UI username")
@@ -340,6 +350,15 @@ class Settings(
                 "SLACK_SIGNING_SECRET is required — find it in api.slack.com "
                 "→ your app → Basic Info"
             )
+
+        # Production placeholder secret check
+        if self.environment == "production":
+            if self.admin_api_key == "dara-admin-secret":
+                errors.append("ADMIN_API_KEY must not use the default placeholder in production")
+            if self.admin_password == "dara_admin_2024":
+                errors.append("ADMIN_PASSWORD must not use the default placeholder in production")
+            if self.jwt_secret == "dara-jwt-secret-key-change-in-production":
+                errors.append("JWT_SECRET must not use the default placeholder in production")
 
         if errors:
             lines = "\n  ".join(f"• {e}" for e in errors)

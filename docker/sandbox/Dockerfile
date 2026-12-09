@@ -1,23 +1,25 @@
-"""
-DARA — Docker Sandbox Dockerfile
-Minimal Python image for isolated test execution.
-No network, read-only filesystem, restricted resources.
-"""
+# DARA — Docker Sandbox Dockerfile
+# Minimal Python image for isolated test execution.
+# No network, non-root user, restricted resources.
 
 FROM python:3.11-slim
 
+# Install git/patch for clean diff application and minimal test/security tooling
+RUN apt-get update && apt-get install -y --no-install-recommends git patch \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir \
+       pytest>=8.0.0 \
+       pytest-timeout>=2.3.0 \
+       pytest-cov>=5.0.0 \
+       pytest-json-report>=1.5.0 \
+       ruff>=0.4.0 \
+       bandit>=1.7.9
+
 # Security: run as non-root
-RUN groupadd -r dara && useradd -r -g dara dara
+RUN groupadd -r dara && useradd -r -g dara -m dara
 
-# Install minimal test tooling
-RUN pip install --no-cache-dir pytest pytest-cov pytest-json-report ruff==0.4.0
-
-WORKDIR /sandbox
-
-# Mount the target repo at /sandbox at runtime
-# The sandbox.py orchestrator will bind-mount the repo directory
+WORKDIR /app
 
 USER dara
 
-# Default command — overridden by sandbox.py at runtime
-CMD ["pytest", "--json-report", "--json-report-file=/tmp/report.json", "-x", "--tb=short"]
+CMD ["python", "-m", "pytest", "tests/", "-x", "--tb=short", "--json-report", "--json-report-file=/app/pytest_report.json", "--timeout=30", "-q"]

@@ -38,7 +38,10 @@ class Neo4jClient:
             return False
 
     async def close(self) -> None:
+        global _neo4j_instance
         await self._driver.close()
+        if _neo4j_instance is self:
+            _neo4j_instance = None
 
     # ─── Core Query Execution ────────────────────────────────
 
@@ -58,17 +61,25 @@ class Neo4jClient:
         self, cypher: str, params: dict[str, Any] | None = None
     ) -> list[dict]:
         """Execute a write transaction with automatic retry on transient errors."""
+        async def _tx_fn(tx):
+            result = await tx.run(cypher, params or {})
+            records = await result.fetch(-1)
+            return [dict(r) for r in records]
+
         async with self._driver.session() as session:
-            result = await session.execute_write(
-                lambda tx: tx.run(cypher, params or {})
-            )
-            return [dict(r) for r in await result.fetch(-1)]  # type: ignore
+            return await session.execute_write(_tx_fn)
+
+    _ALLOWED_LABELS = frozenset(
+        {"Service", "ErrorPattern", "FixTemplate", "Function", "FailureCascade", "Endpoint"}
+    )
 
     async def batch_create_nodes(self, nodes: list[dict], label: str) -> None:
         """
         Efficient batch node creation using UNWIND.
         Each dict in nodes must have an 'id' field.
         """
+        if label not in self._ALLOWED_LABELS:
+            raise ValueError(f"Disallowed Neo4j label: {label!r}")
         cypher = f"""
         UNWIND $nodes AS node
         MERGE (n:{label} {{id: node.id}})
@@ -130,9 +141,10 @@ class Neo4jClient:
     ) -> list[dict]:
         """Return all services that call this service (transitively)."""
         from graph.queries import GET_UPSTREAM_SERVICES
+        hops = max(1, min(int(max_hops), 5))
         return await self.execute_query(
-            GET_UPSTREAM_SERVICES,
-            {"name": service_name, "hops": max_hops},
+            GET_UPSTREAM_SERVICES.format(hops=hops),
+            {"name": service_name},
         )
 
     async def get_downstream_services(
@@ -140,9 +152,10 @@ class Neo4jClient:
     ) -> list[dict]:
         """Return all services this service calls (transitively)."""
         from graph.queries import GET_DOWNSTREAM_SERVICES
+        hops = max(1, min(int(max_hops), 5))
         return await self.execute_query(
-            GET_DOWNSTREAM_SERVICES,
-            {"name": service_name, "hops": max_hops},
+            GET_DOWNSTREAM_SERVICES.format(hops=hops),
+            {"name": service_name},
         )
 
     async def get_full_topology(self) -> dict:
@@ -158,8 +171,9 @@ class Neo4jClient:
         self, function_name: str, service: str, max_hops: int = 3
     ) -> list[dict]:
         """Return all functions that transitively call the given function."""
-        cypher = """
-        MATCH path = (caller:Function)-[:CALLS*1..$hops]->(target:Function {name: $name})
+        hops = max(1, min(int(max_hops), 5))
+        cypher = f"""
+        MATCH path = (caller:Function)-[:CALLS*1..{hops}]->(target:Function {{name: $name}})
         WHERE caller.service = $service OR target.service = $service
         RETURN DISTINCT
             caller.name AS caller_name,
@@ -171,7 +185,7 @@ class Neo4jClient:
         """
         return await self.execute_query(
             cypher,
-            {"name": function_name, "service": service, "hops": max_hops},
+            {"name": function_name, "service": service},
         )
 
     async def store_call_edge(
@@ -246,25 +260,6 @@ class Neo4jClient:
         await self.execute_write(
             cypher,
             {"error_class": error_class, "signature": signature, "frequency": frequency},
-        )
-
-    async def link_fix_to_pattern(
-        self, error_class: str, signature: str, fix_template_id: str, outcome: str
-    ) -> None:
-        cypher = """
-        MERGE (p:ErrorPattern {error_class: $error_class, signature: $signature})
-        MERGE (t:FixTemplate {template_id: $template_id})
-        MERGE (p)-[r:RESOLVED_BY]->(t)
-        SET r.outcome = $outcome, r.recorded_at = datetime()
-        """
-        await self.execute_write(
-            cypher,
-            {
-                "error_class": error_class,
-                "signature": signature,
-                "template_id": fix_template_id,
-                "outcome": outcome,
-            },
         )
 
     # ─── Phase 3: Institutional Memory Graph ─────────────────

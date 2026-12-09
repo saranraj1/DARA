@@ -38,7 +38,7 @@ ON MATCH SET
 """
 
 GET_UPSTREAM_SERVICES = """
-MATCH path = (upstream:Service)-[:CALLS*1..$hops]->(target:Service {name: $name})
+MATCH path = (upstream:Service)-[:CALLS*1..{hops}]->(target:Service {{name: $name}})
 RETURN DISTINCT
     upstream.name           AS service,
     length(path)            AS hop_count,
@@ -50,7 +50,7 @@ LIMIT 20
 """
 
 GET_DOWNSTREAM_SERVICES = """
-MATCH path = (source:Service {name: $name})-[:CALLS*1..$hops]->(downstream:Service)
+MATCH path = (source:Service {{name: $name}})-[:CALLS*1..{hops}]->(downstream:Service)
 RETURN DISTINCT
     downstream.name         AS service,
     length(path)            AS hop_count,

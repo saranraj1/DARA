@@ -158,36 +158,38 @@ class StrategyMonitor:
         so the strategy evaluator can still proceed without crashing.
         """
         try:
+            from datetime import timedelta
             from sqlalchemy import text
             pg = self._get_pg()
+            cutoff = datetime.now(timezone.utc) - timedelta(days=int(lookback_days))
 
             # Build the query — optionally filter by error_class
             where_class = "AND e.error_class = :error_class" if error_class else ""
             sql = text(f"""
                 SELECT
-                    pr.strategy,
+                    f.strategy,
                     COUNT(*) FILTER (
-                        WHERE pr.outcome IN ('accepted', 'auto_accepted', 'modified')
+                        WHERE f.outcome IN ('accepted', 'auto_accepted', 'auto_merged', 'modified')
                     ) AS accepted,
                     COUNT(*) FILTER (
-                        WHERE pr.outcome IN ('rejected')
+                        WHERE f.outcome IN ('rejected')
                     ) AS rejected,
                     COUNT(*) AS total
-                FROM pipeline_runs pr
-                JOIN errors e ON e.id = pr.error_id
-                WHERE pr.outcome IS NOT NULL
-                  AND pr.strategy IS NOT NULL
-                  AND pr.started_at > NOW() - INTERVAL '{lookback_days} days'
+                FROM fixes f
+                JOIN errors e ON e.id = f.error_id
+                WHERE f.outcome IS NOT NULL
+                  AND f.strategy IS NOT NULL
+                  AND f.created_at > :cutoff
                   {where_class}
-                GROUP BY pr.strategy
+                GROUP BY f.strategy
                 HAVING COUNT(*) >= :min_samples
                 ORDER BY
                     COUNT(*) FILTER (
-                        WHERE pr.outcome IN ('accepted', 'auto_accepted', 'modified')
+                        WHERE f.outcome IN ('accepted', 'auto_accepted', 'auto_merged', 'modified')
                     )::float / NULLIF(COUNT(*), 0) DESC
             """)
 
-            params: dict = {"min_samples": self.MIN_SAMPLES}
+            params: dict = {"min_samples": self.MIN_SAMPLES, "cutoff": cutoff}
             if error_class:
                 params["error_class"] = error_class
 
@@ -423,38 +425,41 @@ class StrategyMonitor:
 
     async def _scan_postgres(self) -> list[FailingClass]:
         """
-        Fallback: compute failure rates directly from pipeline_runs + errors.
+        Fallback: compute failure rates directly from fixes + errors.
         Used when Neo4j has no data (fresh install) or is unavailable.
         """
         try:
+            from datetime import timedelta
             from sqlalchemy import text
             pg = self._get_pg()
+            cutoff = datetime.now(timezone.utc) - timedelta(days=30)
             sql = text("""
                 SELECT
                     e.error_class,
-                    COUNT(*) FILTER (WHERE pr.outcome = 'rejected') AS rejection_count,
-                    COUNT(*) FILTER (WHERE pr.outcome = 'accepted') AS acceptance_count,
+                    COUNT(*) FILTER (WHERE f.outcome = 'rejected') AS rejection_count,
+                    COUNT(*) FILTER (WHERE f.outcome IN ('accepted', 'auto_merged')) AS acceptance_count,
                     COUNT(*) AS total,
-                    MAX(pr.started_at) AS last_seen
-                FROM pipeline_runs pr
-                JOIN errors e ON e.id = pr.error_id
-                WHERE pr.outcome IS NOT NULL
-                  AND pr.started_at > NOW() - INTERVAL '30 days'
+                    MAX(f.created_at) AS last_seen,
+                    MAX(f.strategy) AS dominant_strategy
+                FROM fixes f
+                JOIN errors e ON e.id = f.error_id
+                WHERE f.outcome IS NOT NULL
+                  AND f.created_at > :cutoff
                 GROUP BY e.error_class
                 HAVING COUNT(*) >= :min_samples
                    AND (
-                       COUNT(*) FILTER (WHERE pr.outcome = 'rejected')::float /
+                       COUNT(*) FILTER (WHERE f.outcome = 'rejected')::float /
                        NULLIF(COUNT(*), 0)
                    ) >= :threshold
                 ORDER BY
-                    COUNT(*) FILTER (WHERE pr.outcome = 'rejected')::float /
+                    COUNT(*) FILTER (WHERE f.outcome = 'rejected')::float /
                     NULLIF(COUNT(*), 0) DESC
                 LIMIT 20
             """)
             async with pg.session() as sess:
                 rows = (await sess.execute(
                     sql,
-                    {"min_samples": self.MIN_SAMPLES, "threshold": self.FAILURE_THRESHOLD},
+                    {"min_samples": self.MIN_SAMPLES, "threshold": self.FAILURE_THRESHOLD, "cutoff": cutoff},
                 )).all()
 
             result: list[FailingClass] = []
@@ -466,7 +471,7 @@ class StrategyMonitor:
                     rejection_count=row[1] or 0,
                     acceptance_count=row[2] or 0,
                     sample_count=total,
-                    dominant_strategy="unknown",
+                    dominant_strategy=row[5] or "unknown",
                     last_seen=row[4],
                 ))
             return result

@@ -1,20 +1,21 @@
 """
-DARA — Auth Router (Phase 4)
-============================
-POST /api/v1/auth/login   — validate credentials, return JWT
-GET  /api/v1/auth/me      — decode token, return user info
-POST /api/v1/auth/logout  — client-side (token blacklist not implemented)
-POST /api/v1/auth/refresh — issue a fresh token for a valid one
+DARA — Auth Router
+==================
+POST /api/v1/auth/login   — validate credentials, return access + refresh JWTs
+GET  /api/v1/auth/me      — decode access token, return user info
+POST /api/v1/auth/logout  — revoke token jti in Redis
+POST /api/v1/auth/refresh — issue fresh access + refresh tokens from valid refresh token
 """
 from __future__ import annotations
 
+import hmac
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel
 
 from config.settings import get_settings
@@ -22,25 +23,44 @@ from config.settings import get_settings
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
-settings = get_settings()
-
-# ── Helpers ────────────────────────────────────────────────────
-
 ALGORITHM = "HS256"
 
 
-def _make_token(username: str, org_id: str = "default", role: str = "admin") -> dict[str, Any]:
-    expire = datetime.now(timezone.utc) + timedelta(hours=settings.jwt_expire_hours)
-    payload = {
+def _make_token(
+    username: str,
+    org_id: str = "default",
+    role: str = "admin",
+    *,
+    token_type: str = "access",
+) -> dict[str, Any]:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    access_exp = now + timedelta(hours=settings.jwt_expire_hours)
+    refresh_exp = now + timedelta(days=7)
+
+    access_payload = {
         "sub": username,
         "org": org_id,
         "role": role,
-        "exp": expire,
-        "iat": datetime.now(timezone.utc),
+        "typ": token_type,
+        "jti": str(uuid.uuid4()),
+        "exp": access_exp,
+        "iat": now,
     }
-    token = jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+    refresh_payload = {
+        "sub": username,
+        "org": org_id,
+        "role": role,
+        "typ": "refresh",
+        "jti": str(uuid.uuid4()),
+        "exp": refresh_exp,
+        "iat": now,
+    }
+    access_token = jwt.encode(access_payload, settings.jwt_secret, algorithm=ALGORITHM)
+    refresh_token = jwt.encode(refresh_payload, settings.jwt_secret, algorithm=ALGORITHM)
     return {
-        "access_token": token,
+        "access_token": access_token,
+        "refresh_token": refresh_token,
         "token_type": "bearer",
         "expires_in": settings.jwt_expire_hours * 3600,
         "username": username,
@@ -50,12 +70,13 @@ def _make_token(username: str, org_id: str = "default", role: str = "admin") -> 
 
 
 def _decode_token(token: str) -> dict[str, Any]:
+    settings = get_settings()
     try:
         return jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(status_code=401, detail="Token expired") from exc
     except jwt.InvalidTokenError as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid token: {exc}")
+        raise HTTPException(status_code=401, detail=f"Invalid token: {exc}") from exc
 
 
 def _extract_bearer(authorization: str | None) -> str:
@@ -69,8 +90,6 @@ def _extract_bearer(authorization: str | None) -> str:
     return authorization.split(" ", 1)[1]
 
 
-# ── Schemas ────────────────────────────────────────────────────
-
 class LoginRequest(BaseModel):
     username: str
     password: str
@@ -79,6 +98,7 @@ class LoginRequest(BaseModel):
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: str | None = None
     token_type: str
     expires_in: int
     username: str
@@ -93,16 +113,10 @@ class MeResponse(BaseModel):
     exp: int
 
 
-# ── Endpoints ──────────────────────────────────────────────────
-
 @router.post("/login", response_model=TokenResponse, summary="Authenticate and get JWT")
 async def login(body: LoginRequest) -> dict:
-    """
-    Validate admin credentials and return a signed JWT.
-    The token must be sent as: Authorization: Bearer <token>
-    """
-    # Constant-time comparison to prevent timing attacks
-    import hmac
+    """Validate admin credentials and return signed access + refresh JWTs."""
+    settings = get_settings()
     valid_user = hmac.compare_digest(body.username, settings.admin_username)
     valid_pass = hmac.compare_digest(body.password, settings.admin_password)
 
@@ -114,11 +128,12 @@ async def login(body: LoginRequest) -> dict:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token_data = _make_token(
-        username=body.username,
-        org_id=body.org_id or settings.default_org_id,
-    )
-    logger.info("Login success: username=%s org=%s", body.username, body.org_id)
+    org = (body.org_id or "").strip() or settings.default_org_id
+    if org != settings.default_org_id and len(org) > 64:
+        raise HTTPException(status_code=422, detail="Invalid org_id")
+
+    token_data = _make_token(username=body.username, org_id=org)
+    logger.info("Login success: username=%s org=%s", body.username, org)
     return token_data
 
 
@@ -127,6 +142,8 @@ async def me(authorization: str | None = Header(None, alias="Authorization")) ->
     """Decode and return the authenticated user's info."""
     token = _extract_bearer(authorization)
     payload = _decode_token(token)
+    if payload.get("typ") == "refresh":
+        raise HTTPException(status_code=401, detail="Refresh token cannot be used on /me")
     return {
         "username": payload.get("sub", ""),
         "org_id": payload.get("org", "default"),
@@ -137,9 +154,25 @@ async def me(authorization: str | None = Header(None, alias="Authorization")) ->
 
 @router.post("/refresh", response_model=TokenResponse, summary="Refresh JWT token")
 async def refresh(authorization: str | None = Header(None, alias="Authorization")) -> dict:
-    """Issue a fresh token if the current one is still valid."""
+    """Issue fresh tokens from a valid refresh token."""
     token = _extract_bearer(authorization)
     payload = _decode_token(token)
+    if payload.get("typ") != "refresh":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A refresh token is required on /auth/refresh",
+        )
+    jti = payload.get("jti")
+    if jti:
+        try:
+            from storage.redis_client import get_redis
+
+            if await get_redis().client.get(f"jwt:revoked:{jti}"):
+                raise HTTPException(status_code=401, detail="Refresh token has been revoked")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     return _make_token(
         username=payload.get("sub", ""),
         org_id=payload.get("org", "default"),
@@ -147,10 +180,20 @@ async def refresh(authorization: str | None = Header(None, alias="Authorization"
     )
 
 
-@router.post("/logout", summary="Logout (client-side token discard)")
-async def logout() -> dict:
-    """
-    No server-side blacklist — client must discard the token.
-    Returns a success response so the frontend can clear localStorage.
-    """
-    return {"ok": True, "message": "Token discarded on client"}
+@router.post("/logout", summary="Logout and revoke current token")
+async def logout(authorization: str | None = Header(None, alias="Authorization")) -> dict:
+    """Revoke the active token JTI in Redis until its expiration."""
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+        try:
+            payload = _decode_token(token)
+            jti = payload.get("jti")
+            exp = payload.get("exp")
+            if jti and exp:
+                ttl = max(60, int(exp - datetime.now(timezone.utc).timestamp()))
+                from storage.redis_client import get_redis
+
+                await get_redis().client.setex(f"jwt:revoked:{jti}", ttl, "1")
+        except Exception:
+            pass
+    return {"ok": True, "message": "Logged out and token revoked"}

@@ -51,7 +51,7 @@ class ErrorNormalizer:
             "severity": self._infer_severity(error_class, raw),
             "source": source,
             "commit_sha": raw.get("commit_sha") or raw.get("sha"),
-            "branch": raw.get("branch") or raw.get("ref", "").replace("refs/heads/", ""),
+            "branch": raw.get("branch") or ((raw.get("ref") or "").replace("refs/heads/", "") or None),
             "trace_id": raw.get("trace_id"),
             "auto_fix_eligible": error_class in self.AUTO_FIX_CLASSES,
             "raw_payload": raw,

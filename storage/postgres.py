@@ -58,7 +58,10 @@ class PostgresClient:
                 raise
 
     async def close(self) -> None:
+        global _postgres_instance
         await self._engine.dispose()
+        if _postgres_instance is self:
+            _postgres_instance = None
 
     # ─── Error CRUD ──────────────────────────────────────────
 
@@ -183,7 +186,7 @@ class PostgresClient:
             values["pr_url"] = pr_url
         if pr_number:
             values["pr_number"] = pr_number
-        if outcome == "accepted":
+        if outcome in ("accepted", "auto_merged"):
             values["approved_at"] = datetime.now(timezone.utc)
         async with self.session() as sess:
             await sess.execute(
@@ -319,18 +322,49 @@ class PostgresClient:
             if row:
                 # Increment success rate via moving average
                 row.success_rate = min(1.0, float(row.success_rate or 0.5) * 0.9 + 0.1)
+                row.times_used = int(row.times_used or 0) + 1
+                row.last_used_at = datetime.now(timezone.utc)
                 row.example_fix = pattern.get("example_fix", row.example_fix)
             else:
                 row = PatternLibrary(
                     error_class=pattern["error_class"],
-                    language="python",
+                    language=pattern.get("language", "python"),
                     fix_template=pattern.get("fix_strategy", "llm_single_file"),
                     example_fix=pattern.get("example_fix", ""),
+                    times_used=1,
                     success_rate=0.7,
                     is_active=True,
                 )
                 sess.add(row)
-            await sess.commit()
+
+    async def record_pattern_failure(self, error_class: str) -> None:
+        """Decay pattern success_rate when a matched/generated fix fails or is rejected."""
+        async with self.session() as sess:
+            existing = await sess.execute(
+                select(PatternLibrary)
+                .where(PatternLibrary.error_class == error_class)
+                .where(PatternLibrary.is_active.is_(True))
+                .limit(1)
+            )
+            row = existing.scalar_one_or_none()
+            if row:
+                row.success_rate = max(0.0, float(row.success_rate or 0.5) * 0.85)
+                row.times_used = int(row.times_used or 0) + 1
+                row.last_used_at = datetime.now(timezone.utc)
+                if row.success_rate < 0.2 and row.times_used >= 3:
+                    row.is_active = False
+
+    async def claim_error_for_analysis(self, error_id: str) -> bool:
+        """Atomically transition pending/failed error -> analyzing to prevent duplicate runs."""
+        async with self.session() as sess:
+            res = await sess.execute(
+                update(Error)
+                .where(Error.id == uuid.UUID(error_id))
+                .where(Error.status.in_(["pending", "failed"]))
+                .values(status="analyzing")
+                .returning(Error.id)
+            )
+            return res.scalar_one_or_none() is not None
 
     # ─── Metrics ─────────────────────────────────────────────
 
@@ -338,13 +372,25 @@ class PostgresClient:
         from sqlalchemy import func
         async with self.session() as sess:
             total_errors = await sess.scalar(select(func.count(Error.id)))
+            fixed_errors = await sess.scalar(
+                select(func.count(Error.id)).where(Error.status == "fixed")
+            )
+            escalated_errors = await sess.scalar(
+                select(func.count(Error.id)).where(Error.status == "escalated")
+            )
             total_fixes = await sess.scalar(select(func.count(Fix.id)))
             accepted = await sess.scalar(
-                select(func.count(Fix.id)).where(Fix.outcome == "accepted")
+                select(func.count(Fix.id)).where(Fix.outcome.in_(["accepted", "auto_merged"]))
+            )
+            pending_fixes = await sess.scalar(
+                select(func.count(Fix.id)).where(Fix.outcome == "pending")
             )
             avg_confidence = await sess.scalar(select(func.avg(Fix.confidence)))
             return {
                 "total_errors": total_errors or 0,
+                "fixed": fixed_errors or 0,
+                "pending": pending_fixes or 0,
+                "escalated": escalated_errors or 0,
                 "total_fixes": total_fixes or 0,
                 "accepted_fixes": accepted or 0,
                 "avg_confidence": round(float(avg_confidence or 0), 3),
@@ -422,6 +468,35 @@ class PostgresClient:
             await sess.flush()
             return str(row.id)
 
+    async def save_spans_batch(self, spans: list) -> list[str]:
+        """Persist a batch of NormalisedSpans in a single transaction."""
+        import uuid as _uuid
+
+        from storage.models import DistributedTrace
+        if not spans:
+            return []
+        async with self.session() as sess:
+            rows = [
+                DistributedTrace(
+                    id=_uuid.uuid4(),
+                    trace_id=span.trace_id,
+                    span_id=span.span_id,
+                    parent_span_id=span.parent_span_id,
+                    service_name=span.service_name,
+                    operation_name=span.operation_name,
+                    status_code=span.status_code,
+                    status_message=span.status_message,
+                    duration_ms=span.duration_ms,
+                    attributes=span.attributes,
+                    events=span.events,
+                    started_at=span.started_at,
+                )
+                for span in spans
+            ]
+            sess.add_all(rows)
+            await sess.flush()
+            return [str(r.id) for r in rows]
+
     async def get_trace(self, trace_id: str) -> list[dict]:
         """Return all spans for a trace_id, ordered by start time."""
         from sqlalchemy import select
@@ -476,7 +551,10 @@ class PostgresClient:
                 .limit(limit)
             )
             if service:
-                q = q.where(DistributedTrace.service_name == service)
+                subq = select(DistributedTrace.trace_id).where(
+                    DistributedTrace.service_name == service
+                )
+                q = q.where(DistributedTrace.trace_id.in_(subq))
             if error_only:
                 q = q.having(
                     func.sum(func.cast(DistributedTrace.status_code == "ERROR", Integer)) > 0
@@ -602,6 +680,97 @@ class PostgresClient:
                 "deployed_at": row.deployed_at.isoformat(),
                 "version_tag": row.version_tag,
             }
+
+    # ── Repo Policies (Draft PR / Graduated Auto-Merge) ───────
+
+    async def get_repo_policy(self, service_name: str) -> dict | None:
+        from sqlalchemy import select
+
+        from storage.models import RepoPolicy
+        async with self.session() as sess:
+            row = (
+                await sess.execute(
+                    select(RepoPolicy)
+                    .where(RepoPolicy.service_name == service_name)
+                    .where(RepoPolicy.is_active.is_(True))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if not row:
+                return None
+            return {
+                "id": str(row.id),
+                "service_name": row.service_name,
+                "repo_full_name": row.repo_full_name,
+                "default_branch": row.default_branch,
+                "language": row.language,
+                "repair_mode": row.repair_mode,
+                "test_command": row.test_command,
+                "auto_merge_min_confidence": row.auto_merge_min_confidence,
+                "require_repro_test": row.require_repro_test,
+            }
+
+    async def list_repo_policies(self) -> list[dict]:
+        from sqlalchemy import select
+
+        from storage.models import RepoPolicy
+        async with self.session() as sess:
+            rows = (
+                await sess.execute(select(RepoPolicy).order_by(RepoPolicy.service_name.asc()))
+            ).scalars().all()
+            return [
+                {
+                    "id": str(r.id),
+                    "service_name": r.service_name,
+                    "repo_full_name": r.repo_full_name,
+                    "default_branch": r.default_branch,
+                    "language": r.language,
+                    "repair_mode": r.repair_mode,
+                    "test_command": r.test_command,
+                    "auto_merge_min_confidence": r.auto_merge_min_confidence,
+                    "require_repro_test": r.require_repro_test,
+                    "is_active": r.is_active,
+                }
+                for r in rows
+            ]
+
+    async def upsert_repo_policy(self, policy: dict) -> dict:
+        import uuid as _uuid
+
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from storage.models import RepoPolicy
+        stmt = (
+            pg_insert(RepoPolicy)
+            .values(
+                id=_uuid.uuid4(),
+                service_name=policy["service_name"],
+                repo_full_name=policy["repo_full_name"],
+                default_branch=policy.get("default_branch", "main"),
+                language=policy.get("language", "python"),
+                repair_mode=policy.get("repair_mode", "draft_only"),
+                test_command=policy.get("test_command"),
+                auto_merge_min_confidence=policy.get("auto_merge_min_confidence", 0.88),
+                require_repro_test=policy.get("require_repro_test", True),
+                is_active=policy.get("is_active", True),
+            )
+            .on_conflict_do_update(
+                index_elements=["service_name"],
+                set_={
+                    "repo_full_name": policy["repo_full_name"],
+                    "default_branch": policy.get("default_branch", "main"),
+                    "language": policy.get("language", "python"),
+                    "repair_mode": policy.get("repair_mode", "draft_only"),
+                    "test_command": policy.get("test_command"),
+                    "auto_merge_min_confidence": policy.get("auto_merge_min_confidence", 0.88),
+                    "require_repro_test": policy.get("require_repro_test", True),
+                    "is_active": policy.get("is_active", True),
+                },
+            )
+        )
+        async with self.session() as sess:
+            await sess.execute(stmt)
+        return await self.get_repo_policy(policy["service_name"]) or policy
 
 
 _postgres_instance: PostgresClient | None = None

@@ -111,14 +111,22 @@ class SpanIngester:
         saved = 0
         trace_ids: set[str] = set()
 
-        for span in spans:
+        if callable(getattr(type(pg), "save_spans_batch", None)):
             try:
-                await pg.save_span(span)
-                trace_ids.add(span.trace_id)
-                saved += 1
+                saved = await pg.save_spans_batch(spans)
+                trace_ids = {s.trace_id for s in spans if s.trace_id}
             except Exception as e:
-                logger.warning("SpanIngester: failed to save span %s: %s", span.span_id, e)
+                logger.warning("SpanIngester: batch save failed (%s); falling back to per-span save", e)
                 errors.append(str(e))
+        else:
+            for span in spans:
+                try:
+                    await pg.save_span(span)
+                    trace_ids.add(span.trace_id)
+                    saved += 1
+                except Exception as e:
+                    logger.warning("SpanIngester: failed to save span %s: %s", span.span_id, e)
+                    errors.append(str(e))
 
         # Update service topology from this batch of spans
         await self._update_topology(spans, pg)
@@ -207,7 +215,7 @@ class SpanIngester:
         for raw in payload.get("spans", []):
             try:
                 started_at_raw = raw.get("started_at", "")
-                if isinstance(started_at_raw, str):
+                if isinstance(started_at_raw, str) and started_at_raw.strip():
                     started_at = datetime.fromisoformat(started_at_raw.replace("Z", "+00:00"))
                 else:
                     started_at = datetime.now(timezone.utc)

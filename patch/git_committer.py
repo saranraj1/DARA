@@ -1,20 +1,21 @@
 """
 DARA — Git Committer
 =====================
-Creates a feature branch, commits patched files from temp dir,
-and pushes to remote. Works alongside PatchApplier (temp-dir mode).
-
-In Phase 2, files come from temp dir (safe, no working tree changes).
-In Phase 3, will apply directly to working tree before committing.
+Creates a feature branch, commits patched files from temp dir using strict
+path containment and `--` argument separation, and pushes with explicit timeout.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from patch.workspace_manager import safe_join
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +30,7 @@ class CommitResult:
 
 
 class GitCommitter:
-    """
-    Creates a git branch, copies patched files from temp dir, commits, pushes.
-    Requires git to be available and the repo to have a remote configured.
-    """
+    """Creates a git branch, copies patched files from temp dir, commits, pushes."""
 
     def __init__(self, repo_path: str = ".") -> None:
         self._repo = Path(repo_path).resolve()
@@ -46,97 +44,104 @@ class GitCommitter:
         fix_explanation: str,
         base_branch: str = "main",
     ) -> CommitResult:
-        """
-        Full flow: stash safety → create branch → copy from temp → commit → push.
-        """
-        branch = f"dara/fix-{error_class.lower().replace(' ', '-')}-{fix_id[:8]}"
+        return await asyncio.to_thread(
+            self._commit_and_push_sync,
+            fix_id,
+            error_class,
+            temp_dir,
+            files_modified,
+            fix_explanation,
+            base_branch,
+        )
 
-        # 1. Verify git is available
+    def _commit_and_push_sync(
+        self,
+        fix_id: str,
+        error_class: str,
+        temp_dir: str,
+        files_modified: list[str],
+        fix_explanation: str,
+        base_branch: str = "main",
+    ) -> CommitResult:
+        safe_cls = re.sub(r"[^a-z0-9\-]", "-", error_class.lower())[:32].strip("-") or "fix"
+        branch = f"dara/fix-{safe_cls}-{fix_id[:8]}"
+
         if not self._git_available():
-            return CommitResult(success=False, branch=None, commit_sha=None,
-                                pushed=False, error="git not available in PATH")
+            return CommitResult(
+                success=False, branch=None, commit_sha=None, pushed=False, error="git not available in PATH"
+            )
 
-        # 2. Verify we're in a git repo
         if not (self._repo / ".git").exists():
-            return CommitResult(success=False, branch=None, commit_sha=None,
-                                pushed=False, error=f"Not a git repo: {self._repo}")
+            return CommitResult(
+                success=False, branch=None, commit_sha=None, pushed=False, error=f"Not a git repo: {self._repo}"
+            )
 
+        current: str | None = None
         try:
-            # 3. Get current branch (so we can return to it if needed)
-            current = self._git("rev-parse", "--abbrev-ref", "HEAD")
+            current = self._git("rev-parse", "--abbrev-ref", "HEAD").strip()
 
-            # 4. Create new branch from base
-            self._git("checkout", "-b", branch, f"origin/{base_branch}",
-                      check=False)
-            # If branch creation failed (branch exists), just checkout
-            out = self._git("checkout", branch, check=False)
-            logger.info("GitCommitter: on branch %s", branch)
+            # Create branch from origin/<base_branch> or fallback to local HEAD
+            try:
+                self._git("checkout", "-b", branch, f"origin/{base_branch}")
+            except RuntimeError:
+                self._git("checkout", "-B", branch)
 
-            # 5. Copy patched files from temp dir into repo
             self._copy_temp_to_repo(temp_dir, files_modified)
 
-            # 6. Stage files
             for fp in files_modified:
-                self._git("add", fp)
+                safe_join(self._repo, fp)
+                self._git("add", "--", fp)
 
-            # 7. Check if there are staged changes
             diff_out = self._git("diff", "--cached", "--name-only")
             if not diff_out.strip():
-                logger.info("GitCommitter: no staged changes after copy — using empty commit")
+                raise RuntimeError("No staged changes after patch copy — refusing empty commit")
 
-            # 8. Commit
-            commit_msg = self._build_commit_message(fix_id, error_class, fix_explanation,
-                                                     files_modified)
-            self._git("commit", "--allow-empty", "-m", commit_msg)
-
-            # 9. Get commit SHA
+            commit_msg = self._build_commit_message(fix_id, error_class, fix_explanation, files_modified)
+            self._git("commit", "-m", commit_msg)
             sha = self._git("rev-parse", "HEAD").strip()
 
-            # 10. Push
             push_result = subprocess.run(
                 ["git", "push", "--set-upstream", "origin", branch],
-                capture_output=True, text=True, cwd=str(self._repo),
+                capture_output=True,
+                text=True,
+                cwd=str(self._repo),
+                timeout=60,
             )
             pushed = push_result.returncode == 0
             if not pushed:
                 logger.warning("GitCommitter: push failed: %s", push_result.stderr[:300])
 
-            # 11. Return to original branch
-            self._git("checkout", current, check=False)
+            if current:
+                self._git("checkout", current, check=False)
 
             logger.info("GitCommitter: committed sha=%s branch=%s pushed=%s", sha, branch, pushed)
             return CommitResult(success=True, branch=branch, commit_sha=sha, pushed=pushed)
 
         except Exception as exc:
             logger.error("GitCommitter: failed: %s", exc, exc_info=True)
-            # Attempt to return to original branch
-            try:
-                current = self._git("rev-parse", "--abbrev-ref", "HEAD", check=False)
-                if current == branch:
-                    self._git("checkout", base_branch, check=False)
-            except Exception:
-                pass
-            return CommitResult(success=False, branch=branch, commit_sha=None,
-                                pushed=False, error=str(exc))
+            if current:
+                try:
+                    self._git("checkout", current, check=False)
+                except Exception:
+                    pass
+            return CommitResult(
+                success=False, branch=branch, commit_sha=None, pushed=False, error=str(exc)
+            )
 
     def _copy_temp_to_repo(self, temp_dir: str, files: list[str]) -> None:
-        """Copy patched files from temp dir back to the real repo directory."""
-        tmp = Path(temp_dir)
+        tmp = Path(temp_dir).resolve()
         for rel_path in files:
-            src = tmp / rel_path
-            dst = self._repo / rel_path
+            src = safe_join(tmp, rel_path)
+            dst = safe_join(self._repo, rel_path)
             if src.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
-                logger.debug("GitCommitter: copied %s -> repo", rel_path)
             else:
                 logger.warning("GitCommitter: patched file not found in temp: %s", rel_path)
 
     def _build_commit_message(
-        self, fix_id: str, error_class: str,
-        explanation: str, files: list[str],
+        self, fix_id: str, error_class: str, explanation: str, files: list[str]
     ) -> str:
-        """Conventional commit message with DARA metadata."""
         short_exp = explanation[:120] if explanation else "DARA auto-generated fix"
         files_str = ", ".join(Path(f).name for f in files[:3])
         if len(files) > 3:
@@ -145,15 +150,17 @@ class GitCommitter:
             f"fix({error_class.lower()}): {short_exp}\n\n"
             f"Files: {files_str}\n"
             f"Fix-ID: {fix_id}\n"
-            f"Source: DARA Autonomous Debugger (Phase 2)\n"
+            f"Source: DARA Autonomous Debugger\n"
             f"Co-authored-by: DARA-AI <dara@autonomous-debugger>"
         )
 
     def _git(self, *args: str, check: bool = True) -> str:
-        """Run a git command and return stdout."""
         result = subprocess.run(
             ["git", *args],
-            capture_output=True, text=True, cwd=str(self._repo),
+            capture_output=True,
+            text=True,
+            cwd=str(self._repo),
+            timeout=60,
         )
         if check and result.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr[:300]}")

@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from agents.debugger import DebuggerAgent
 from agents.fixer import FixerAgent
@@ -48,6 +49,7 @@ from graph.blast_radius import BlastRadiusAnalyzer
 from monitoring import metrics
 from output.github_pr import GitHubPRCreator
 from output.slack_notifier import SlackNotifier
+from patch.workspace_manager import RepoWorkspaceManager
 from storage.neo4j_client import get_neo4j
 from storage.postgres import PostgresClient
 from storage.qdrant_client import get_qdrant
@@ -105,6 +107,10 @@ class Orchestrator:
         self._blast = BlastRadiusAnalyzer(neo4j=get_neo4j(), repo_path=repo_path)
         self._slack = SlackNotifier()
         self._github = GitHubPRCreator()
+        self._workspace_mgr = RepoWorkspaceManager(
+            fallback_local_repo=repo_path if repo_path else "."
+        )
+        self._repo_path = repo_path
 
         # Wire sandbox iteration agents into ValidationEngine
         self._validator.wire_agents(
@@ -174,14 +180,27 @@ class Orchestrator:
             "trace_id": error_row.trace_id,
         }
         result.stage_reached = "loaded"
+        result.stages_completed.append("loaded")
         await self._pg.update_error_status(error_id, "analyzing")
         await self._set_state(error_id, "analyzing")
+
+        # Resolve per-service RepoPolicy (default: draft_only)
+        policy: dict | None = None
+        if callable(getattr(type(self._pg), "get_repo_policy", None)):
+            try:
+                maybe_policy = await self._pg.get_repo_policy(error.get("service") or "")
+                if isinstance(maybe_policy, dict):
+                    policy = maybe_policy
+            except Exception as exc:
+                logger.debug("RepoPolicy lookup failed (using draft_only default): %s", exc)
+        repair_mode = (policy or {}).get("repair_mode", "draft_only")
 
         # ── Stage 2: Pattern library fast path ────────────────────────────
         if self._settings.enable_pattern_memory:
             template = await self._memory.find_template(error)
             if template and template.get("success_rate", 0) >= 0.85:
                 logger.info("Orchestrator: template hit for %s", error_id)
+                result.stages_completed.append("template_hit")
                 await self._pg.update_error_status(error_id, "fixed")
                 await self._memory.record_success(
                     error=error, fix=None, root_cause=None,
@@ -191,9 +210,71 @@ class Orchestrator:
                 result.stage_reached = "template"
                 return result
 
+        # Checkout isolated worktree when a service repo mirror is available or explicitly enabled
+        orig_repo_path = self._repo_path
+        svc_name = error.get("service") or ""
+        explicit_repo = (policy or {}).get("repo_full_name") or self._settings.known_repos_map.get(svc_name)
+        has_mirror = False
+        if explicit_repo:
+            try:
+                has_mirror = (self._workspace_mgr._mirror_path(explicit_repo) / "HEAD").exists()
+            except Exception:
+                has_mirror = False
+
+        if explicit_repo and (has_mirror or policy is not None) and self._workspace_mgr._fallback_local in (None, Path(".")):
+            token = self._github._get_token() if hasattr(self._github, "_get_token") else None
+            # Only attempt remote bare clone when a mirror already exists or a token is present
+            if has_mirror or token:
+                try:
+                    self._workspace_mgr._fallback_local = None
+                    with self._workspace_mgr.checkout_worktree(
+                        repo_full_name=explicit_repo,
+                        commit_sha=error.get("commit_sha"),
+                        default_branch=(policy or {}).get("default_branch", "main"),
+                        token=token,
+                    ) as wt_dir:
+                        self._set_active_repo_path(str(wt_dir))
+                        return await self._run_post_template_stages(
+                            result=result, error=error, error_id=error_id,
+                            policy=policy, repair_mode=repair_mode,
+                        )
+                except Exception as wt_err:
+                    logger.warning("Worktree checkout failed for %s (%s); falling back to %s", explicit_repo, wt_err, orig_repo_path)
+                finally:
+                    self._workspace_mgr._fallback_local = Path(orig_repo_path).resolve() if orig_repo_path else None
+                    self._set_active_repo_path(orig_repo_path)
+
+        return await self._run_post_template_stages(
+            result=result, error=error, error_id=error_id,
+            policy=policy, repair_mode=repair_mode,
+        )
+
+    def _set_active_repo_path(self, repo_path: str) -> None:
+        """Update active repository path across context, blast-radius, and sandbox helpers."""
+        self._repo_path = repo_path
+        if hasattr(self._builder, "_repo_path"):
+            self._builder._repo_path = Path(repo_path) if isinstance(getattr(self._builder, "_repo_path", None), Path) else repo_path
+        if hasattr(self._validator, "_sandbox") and hasattr(self._validator._sandbox, "_repo_path"):
+            self._validator._sandbox._repo_path = repo_path
+            if hasattr(self._validator._sandbox, "_runner") and hasattr(self._validator._sandbox._runner, "_repo_path"):
+                self._validator._sandbox._runner._repo_path = repo_path
+        if hasattr(self._blast, "_repo_path"):
+            self._blast._repo_path = repo_path
+
+    async def _run_post_template_stages(
+        self,
+        *,
+        result: PipelineResult,
+        error: dict,
+        error_id: str,
+        policy: dict | None,
+        repair_mode: str,
+    ) -> PipelineResult:
+
         # ── Stage 3: Build context ─────────────────────────────────────────
         bundle = await self._builder.build(error)
         result.stage_reached = "analyzing"
+        result.stages_completed.append("context")
         await self._set_state(error_id, "analyzing")
         logger.info("Context: %s", bundle.summary())
 
@@ -201,6 +282,7 @@ class Orchestrator:
         root_cause = await self._debugger.analyze(bundle, error)
         result.root_cause = root_cause
         result.stage_reached = "analyzing"
+        result.stages_completed.append("debugging")
         await self._set_state(error_id, "analyzing")
         logger.info(
             "Root cause: confidence=%.2f strategy=%s",
@@ -213,6 +295,7 @@ class Orchestrator:
                 result.escalation_trigger = "confidence_gate"
             else:
                 result.escalation_trigger = "strategy_escalation"
+            result.stages_completed.append("escalated")
             await self._pg.update_error_status(error_id, "escalated")
             await self._slack.notify_escalation(
                 error_id=error_id, error_class=error["error_class"],
@@ -226,6 +309,7 @@ class Orchestrator:
         fix = await self._fixer.generate(root_cause, bundle, error)
         result.fix = fix
         result.stage_reached = "fixing"
+        result.stages_completed.append("fixing")
         await self._set_state(error_id, "fixing")
         metrics.fixes_generated.labels(strategy=fix.strategy or "unknown").inc()
 
@@ -256,15 +340,22 @@ class Orchestrator:
 
         # ── Stage 7: Sandbox validation ────────────────────────────────────
         tmp_fix_id = f"{error_id[:8]}-prelim"
+        repro_snippets = [
+            t for t in (getattr(fix, "suggested_tests", None) or [])
+            if isinstance(t, str) and "def test_" in t
+        ]
+        repro_test_code = "\n\n".join(repro_snippets) if repro_snippets else None
         validation = await self._validator.validate(
             fix=fix,
             fix_id=tmp_fix_id,
             bundle=bundle,
             error=error,
+            repro_test_code=repro_test_code,
         )
         result.validation = validation
         result.sandbox_iterations = validation.sandbox_iterations
         result.stage_reached = "validating"
+        result.stages_completed.append("validating")
         await self._set_state(error_id, "validating")
         logger.info(
             "Validation: passed=%s sandbox_passed=%s sandbox_iter=%d "
@@ -287,7 +378,8 @@ class Orchestrator:
         )
         result.review = review
         result.security_retries = security_retries
-        result.stage_reached = "validating"
+        result.stage_reached = "reviewing"
+        result.stages_completed.append("reviewing")
         await self._set_state(error_id, "validating")
 
         # Collect security findings for PipelineResult
@@ -295,15 +387,10 @@ class Orchestrator:
         if audit:
             result.security_findings = [str(f) for f in audit.findings[:10]]
 
-        logger.info(
-            "Review: score=%.2f rec=%s security_retries=%d",
-            review.quality_score, review.overall_recommendation, security_retries,
-        )
-        metrics.fixes_reviewed.labels(recommendation=review.overall_recommendation).inc()
-
         # Security permanently blocked?
         if review.overall_recommendation == "reject" and security_retries >= MAX_SECURITY_RETRIES:
             if audit and audit.has_high_severity:
+                metrics.fixes_reviewed.labels(recommendation="reject").inc()
                 logger.error(
                     "Orchestrator: fix SECURITY BLOCKED after %d retries for error=%s",
                     security_retries, error_id,
@@ -333,6 +420,16 @@ class Orchestrator:
         elif review.overall_recommendation == "reject" and not result.escalation_trigger:
             result.escalation_trigger = "review_rejected"
 
+        # Gate: critical blast radius prohibits auto-approve
+        if result.blast_risk == "critical" and review.overall_recommendation == "approve":
+            review.overall_recommendation = "approve_with_comments"
+
+        logger.info(
+            "Review: score=%.2f rec=%s security_retries=%d",
+            review.quality_score, review.overall_recommendation, security_retries,
+        )
+        metrics.fixes_reviewed.labels(recommendation=review.overall_recommendation).inc()
+
         # ── Stage 9: Persist fix ───────────────────────────────────────────
         fix_id = await self._pg.save_fix({
             "error_id": error_id,
@@ -344,53 +441,102 @@ class Orchestrator:
             "fix_explanation": fix.fix_explanation,
         })
         result.fix_id = fix_id
+        result.stages_completed.append("persisted")
 
-        # ── Stage 10: Auto-approve gate ────────────────────────────────────
+        # ── Stage 10: Policy & Auto-approve gate ───────────────────────────
+        min_conf = float((policy or {}).get("auto_merge_min_confidence", self._settings.auto_merge_confidence_threshold))
+        require_repro = bool((policy or {}).get("require_repro_test", False))
+        repro_ok = (not require_repro) or bool(getattr(validation, "repro_verified", False))
+
         auto_approve = (
-            review.overall_recommendation == "approve"
-            and fix.confidence_retained >= self._settings.auto_merge_confidence_threshold
+            repair_mode == "auto_merge"
+            and result.blast_risk != "critical"
+            and result.escalation_trigger is None
+            and review.overall_recommendation == "approve"
+            and fix.confidence_retained >= min_conf
             and fix.regression_risk == "low"
             and validation.passed
             and validation.sandbox_passed
+            and repro_ok
         )
+
+        test_dict = validation.test_results.as_dict() if hasattr(validation.test_results, "as_dict") else (
+            validation.as_dict().get("tests", {}) if hasattr(validation, "as_dict") else {}
+        )
+        semgrep_dict = {
+            "findings": result.security_findings,
+            "security_retries": security_retries,
+        }
+        try:
+            await self._pg.update_fix_validation(
+                fix_id,
+                validation.passed,
+                test_dict,
+                semgrep_dict,
+                None,
+            )
+        except Exception as val_err:
+            logger.warning("update_fix_validation failed (non-fatal): %s", val_err)
+
+        pr_created = False
+        repo_full_name = self._resolve_github_repo(error.get("service", ""), policy=policy)
+        verification_summary = {
+            "used_docker": getattr(validation, "sandbox_used_docker", False),
+            "repro_verified": getattr(validation, "repro_verified", False),
+            "tests_passed": getattr(validation.test_results, "tests_passed", 0) if validation.test_results else 0,
+            "test_count": getattr(validation.test_results, "test_count", 0) if validation.test_results else 0,
+            "blast_risk": result.blast_risk,
+        }
+
         if auto_approve:
             await self._pg.update_fix_outcome(
-                fix_id, "auto_accepted",
-                "Auto-approved: high confidence, low risk, sandbox passed",
+                fix_id,
+                "auto_merged",
+                "Auto-merged: policy enabled, confidence/repro/sandbox/security gates passed",
             )
             await self._memory.record_success(error, fix, root_cause, "accepted")
             await self._pg.update_error_status(error_id, "fixed")
-            await self._pg.update_fix_validation(fix_id, {
-                "validation_pass": validation.passed,
-                "sandbox_passed": validation.sandbox_passed,
-                "sandbox_iterations": validation.sandbox_iterations,
-                "test_results": validation.test_results.as_dict() if validation.test_results else {},
-            })
             result.status = "fixed"
             result.stage_reached = "fixed"
+            result.stages_completed.append("auto_merged")
             logger.info("Orchestrator: AUTO-APPROVED fix=%s for error=%s", fix_id, error_id)
 
             try:
-                repo_full_name = self._resolve_github_repo(error.get("service", ""))
                 pr_info = await self._github.create_pr(
-                    repo_full_name=repo_full_name, fix_id=fix_id,
+                    repo_full_name=repo_full_name,
+                    fix_id=fix_id,
                     error_class=error["error_class"],
-                    patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff}
-                              for p in fix.patches],
+                    patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff} for p in fix.patches],
                     fix_explanation=f"[AUTO-APPROVED] {fix.fix_explanation}",
+                    draft=False,
+                    verification_summary=verification_summary,
                 )
+                pr_created = True
                 if pr_info:
                     result.pr_url = pr_info.get("pr_url")
                     await self._pg.update_fix_outcome(
-                        fix_id, "auto_accepted",
-                        pr_url=pr_info.get("pr_url"), pr_number=pr_info.get("pr_number"),
+                        fix_id,
+                        "auto_merged",
+                        pr_url=pr_info.get("pr_url"),
+                        pr_number=pr_info.get("pr_number"),
                     )
             except Exception as pr_err:
                 logger.warning("Auto-approve PR creation failed (non-blocking): %s", pr_err)
+        elif review.overall_recommendation == "reject" or not validation.passed:
+            await self._pg.update_fix_outcome(
+                fix_id,
+                "rejected",
+                review.rejection_reason or "Validation or review rejected",
+            )
+            await self._pg.update_error_status(error_id, "escalated")
+            result.status = "escalated"
+            result.stage_reached = "escalated"
+            result.stages_completed.append("escalated")
         else:
             await self._pg.update_error_status(error_id, "fixed")
             result.status = "fixed"
             result.stage_reached = "fixed"
+            result.stages_completed.append("awaiting_hitl")
 
         # ── Stage 11: Slack notification ───────────────────────────────────
         slack_sent = await self._slack.notify_fix_ready(
@@ -403,27 +549,36 @@ class Orchestrator:
         )
         result.slack_sent = slack_sent
 
-        # ── Stage 12: GitHub PR ────────────────────────────────────────────
+        # ── Stage 12: GitHub Draft/Review PR (only if not already created in Stage 10) ─
         should_create_pr = (
-            (review.overall_recommendation in ("approve", "approve_with_comments"))
-            if self._settings.enable_reviewer_gate
-            else True
+            not pr_created
+            and (
+                (review.overall_recommendation in ("approve", "approve_with_comments"))
+                if self._settings.enable_reviewer_gate
+                else True
+            )
         )
         if should_create_pr:
-            repo_full_name = self._resolve_github_repo(error.get("service", ""))
-            pr_info = await self._github.create_pr(
-                repo_full_name=repo_full_name, fix_id=fix_id,
-                error_class=error["error_class"],
-                patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff}
-                          for p in fix.patches],
-                fix_explanation=fix.fix_explanation,
-            )
-            if pr_info:
-                result.pr_url = pr_info.get("pr_url")
-                await self._pg.update_fix_outcome(
-                    fix_id, review.overall_recommendation.replace("_with_comments", ""),
-                    pr_url=pr_info.get("pr_url"), pr_number=pr_info.get("pr_number"),
+            try:
+                pr_info = await self._github.create_pr(
+                    repo_full_name=repo_full_name,
+                    fix_id=fix_id,
+                    error_class=error["error_class"],
+                    patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff} for p in fix.patches],
+                    fix_explanation=fix.fix_explanation,
+                    draft=(repair_mode == "draft_only"),
+                    verification_summary=verification_summary,
                 )
+                if pr_info:
+                    result.pr_url = pr_info.get("pr_url")
+                    await self._pg.update_fix_outcome(
+                        fix_id,
+                        "pending",
+                        pr_url=pr_info.get("pr_url"),
+                        pr_number=pr_info.get("pr_number"),
+                    )
+            except Exception as pr_err:
+                logger.warning("GitHub Draft PR creation failed (non-blocking): %s", pr_err)
 
         return result
 
@@ -487,26 +642,25 @@ class Orchestrator:
             for f in audit.high_findings[:5]
         )
         augmented = dict(error)
-        augmented["message"] = (
-            f"{error.get('message', '')}\n\n"
-            f"[SECURITY REWRITE REQUIRED]\n"
-            f"The previous fix was rejected due to HIGH severity security findings.\n"
+        augmented["security_constraints"] = (
+            "[SECURITY REWRITE REQUIRED]\n"
+            "The previous fix was rejected due to HIGH severity security findings.\n"
             f"You MUST avoid these patterns in the new fix:\n{constraints}"
         )
         return augmented
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # Helpers (unchanged from original)
-    # ──────────────────────────────────────────────────────────────────────────
-
-    def _resolve_github_repo(self, service_name: str) -> str:
+    def _resolve_github_repo(self, service_name: str, policy: dict | None = None) -> str:
         """
         SEV-6: Validate service name against an allowlist before using it
-        to construct a GitHub repo path.  Prevents path-traversal via
-        malicious error payloads.
+        to construct a GitHub repo path.
         """
+        if policy and policy.get("repo_full_name"):
+            return str(policy["repo_full_name"]).strip()
+
         import re
-        known: dict[str, str] = getattr(self._settings, "known_github_repos", {}) or {}
+        known: dict[str, str] = getattr(self._settings, "known_repos_map", {}) or getattr(
+            self._settings, "known_github_repos", {}
+        ) or {}
         if service_name in known:
             return known[service_name]
 
@@ -523,5 +677,9 @@ class Orchestrator:
     async def _set_state(self, error_id: str, state: str) -> None:
         try:
             await self._redis.set_pipeline_state(error_id, "status", state)
+            await self._redis.publish(
+                "dara:events",
+                {"type": "pipeline.stage", "error_id": error_id, "stage": state},
+            )
         except Exception:
             pass

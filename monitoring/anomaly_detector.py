@@ -287,23 +287,29 @@ class AnomalyDetector:
         return await self._scalar_query(sql, sql, {"service": service, "window": window_min})
 
     async def _baseline(self, service: str, metric_name: str) -> BaselineStats:
-        """Compute 24h baseline mean and stddev for a given metric."""
+        """Compute 24h baseline mean and stddev for a given metric using matching window granularity."""
         sql_map = {
             "avg_latency_ms": """
-                SELECT AVG(duration_ms), STDDEV(duration_ms), COUNT(*)
-                FROM distributed_traces
-                WHERE service_name = :service
-                  AND started_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '15 minutes'
-                  AND duration_ms IS NOT NULL
+                SELECT AVG(bucket_avg), STDDEV(bucket_avg), COUNT(*)
+                FROM (
+                    SELECT DATE_TRUNC('minute', started_at) AS minute, AVG(duration_ms) AS bucket_avg
+                    FROM distributed_traces
+                    WHERE service_name = :service
+                      AND started_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '15 minutes'
+                      AND duration_ms IS NOT NULL
+                    GROUP BY minute
+                ) t
             """,
             "error_rate": """
-                SELECT
-                    AVG(CASE WHEN status_code = 'ERROR' THEN 1.0 ELSE 0.0 END),
-                    STDDEV(CASE WHEN status_code = 'ERROR' THEN 1.0 ELSE 0.0 END),
-                    COUNT(*)
-                FROM distributed_traces
-                WHERE service_name = :service
-                  AND started_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '5 minutes'
+                SELECT AVG(bucket_err_rate), STDDEV(bucket_err_rate), COUNT(*)
+                FROM (
+                    SELECT DATE_TRUNC('minute', started_at) AS minute,
+                           COUNT(*) FILTER (WHERE status_code = 'ERROR')::float / NULLIF(COUNT(*), 0) AS bucket_err_rate
+                    FROM distributed_traces
+                    WHERE service_name = :service
+                      AND started_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '5 minutes'
+                    GROUP BY minute
+                ) t
             """,
             "call_volume": """
                 SELECT
@@ -328,7 +334,7 @@ class AnomalyDetector:
                         service_name=service,
                         metric_name=metric_name,
                         mean=float(row[0]),
-                        stddev=float(row[1] or 0.001),  # Avoid /0
+                        stddev=float(row[1] or 0.0),
                         sample_count=int(row[2] or 0),
                     )
         except Exception as e:

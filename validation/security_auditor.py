@@ -153,11 +153,31 @@ class SecurityAuditor:
     def _audit_content(
         self, content: str, file_path: str
     ) -> tuple[list[SecurityFinding], list[str]]:
+        from patch.workspace_manager import safe_join
+
         findings: list[SecurityFinding] = []
         tools: list[str] = []
 
+        if file_path:
+            try:
+                safe_join(Path(".").resolve(), file_path)
+            except ValueError as exc:
+                return [
+                    SecurityFinding(
+                        tool="path_guard",
+                        rule_id="SEC_PATH_TRAVERSAL",
+                        severity="HIGH",
+                        message=str(exc),
+                        file_path=file_path,
+                    )
+                ], ["path_guard"]
+
+        suffix = Path(file_path).suffix if file_path else ".py"
+        if not suffix:
+            suffix = ".py"
+
         with tempfile.NamedTemporaryFile(
-            suffix=".py", mode="w", encoding="utf-8",
+            suffix=suffix, mode="w", encoding="utf-8",
             delete=False, prefix="dara_sec_"
         ) as f:
             f.write(content)
@@ -165,15 +185,18 @@ class SecurityAuditor:
 
         try:
             if shutil.which("bandit"):
-                findings.extend(self._run_bandit(tmp, file_path))
-                tools.append("bandit")
+                b_findings, b_ok = self._run_bandit_checked(tmp, file_path)
+                if b_ok:
+                    findings.extend(b_findings)
+                    tools.append("bandit")
 
             if shutil.which("semgrep"):
-                findings.extend(self._run_semgrep(tmp, file_path))
-                tools.append("semgrep")
+                s_findings, s_ok = self._run_semgrep_checked(tmp, file_path)
+                if s_ok:
+                    findings.extend(s_findings)
+                    tools.append("semgrep")
 
             if not tools:
-                # Neither tool available — regex fallback
                 findings.extend(self._regex_scan(content, file_path))
                 tools.append("regex")
         finally:
@@ -185,16 +208,20 @@ class SecurityAuditor:
     # Bandit
     # ──────────────────────────────────────────────────────────────────────────
 
-    def _run_bandit(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
+    def _run_bandit_checked(
+        self, tmp_path: str, file_path: str
+    ) -> tuple[list[SecurityFinding], bool]:
         try:
             proc = subprocess.run(
                 ["bandit", "-f", "json", "-q", tmp_path],
                 capture_output=True, text=True, timeout=30,
             )
-            raw = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
+            if not proc.stdout.strip().startswith("{"):
+                return [], False
+            raw = json.loads(proc.stdout)
         except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception) as exc:
             logger.warning("SecurityAuditor[bandit]: error: %s", exc)
-            return []
+            return [], False
 
         findings: list[SecurityFinding] = []
         for issue in raw.get("results", []):
@@ -209,6 +236,10 @@ class SecurityAuditor:
                 file_path=file_path,
                 line=issue.get("line_number", 0),
             ))
+        return findings, True
+
+    def _run_bandit(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
+        findings, _ = self._run_bandit_checked(tmp_path, file_path)
         return findings
 
     @staticmethod
@@ -223,7 +254,9 @@ class SecurityAuditor:
     # Semgrep
     # ──────────────────────────────────────────────────────────────────────────
 
-    def _run_semgrep(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
+    def _run_semgrep_checked(
+        self, tmp_path: str, file_path: str
+    ) -> tuple[list[SecurityFinding], bool]:
         try:
             proc = subprocess.run(
                 [
@@ -233,10 +266,12 @@ class SecurityAuditor:
                 ],
                 capture_output=True, text=True, timeout=60,
             )
-            raw = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
+            if not proc.stdout.strip().startswith("{"):
+                return [], False
+            raw = json.loads(proc.stdout)
         except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception) as exc:
             logger.warning("SecurityAuditor[semgrep]: error: %s", exc)
-            return []
+            return [], False
 
         findings: list[SecurityFinding] = []
         for result in raw.get("results", []):
@@ -251,6 +286,10 @@ class SecurityAuditor:
                 file_path=file_path,
                 line=result.get("start", {}).get("line", 0),
             ))
+        return findings, True
+
+    def _run_semgrep(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
+        findings, _ = self._run_semgrep_checked(tmp_path, file_path)
         return findings
 
     # ──────────────────────────────────────────────────────────────────────────

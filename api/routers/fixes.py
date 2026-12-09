@@ -15,8 +15,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# ── Helpers ────────────────────────────────────────────────────
-
 async def _write_audit(
     action: str,
     fix_id: str,
@@ -40,52 +38,52 @@ async def _write_audit(
             created_at=datetime.now(timezone.utc),
         )
         sess.add(entry)
-        await sess.commit()
     logger.info("Audit written: action=%s fix=%s actor=%s", action, fix_id, actor)
 
 
 async def _resolve_repo(fix, error) -> str | None:
-    """
-    Resolve the GitHub repo full name for a fix.
-    Priority: known_github_repos[service] → known_github_repos['default'] → None
-    """
+    """Resolve the allowlisted GitHub repo full name for a fix."""
     try:
         from config.settings import get_settings
+        from patch.workspace_manager import RepoWorkspaceManager
+
         settings = get_settings()
-        known = settings.known_github_repos or {}
         service = (error.service if error else None) or "default"
-        repo = known.get(service) or known.get("default")
-        if repo:
-            return repo
-        # Fallback: build from github_org + service name
-        org = getattr(settings, "github_org", None)
-        if org and service and service != "default":
-            return f"{org}/{service}"
+        policy = None
+        if callable(getattr(type(get_postgres()), "get_repo_policy", None)):
+            policy = await get_postgres().get_repo_policy(service)
+        mgr = RepoWorkspaceManager()
+        repo = mgr.resolve_repo_full_name(service, policy=policy)
+        if repo.endswith("/unknown-service") and not settings.github_org:
+            return None
+        return repo
     except Exception as e:
         logger.warning("_resolve_repo failed: %s", e)
-    return None
+        return None
 
 
 async def _create_pr(fix_id: str, fix, error, notes: str | None) -> str | None:
-    """
-    Create a GitHub PR using the existing GitHubPRCreator (GitHub App auth).
-    Returns PR URL or None.
-    """
+    """Create a GitHub PR from stored unified diff using GitHubPRCreator (Git Data API)."""
     try:
         from output.github_pr import GitHubPRCreator
+
         repo = await _resolve_repo(fix, error)
         if not repo:
             logger.warning("No GitHub repo resolved for fix %s — skipping PR", fix_id)
             return None
 
-        patch = getattr(fix, "patch_content", "") or ""
+        patch_diff = getattr(fix, "patch_content", "") or ""
         files = getattr(fix, "files_changed", []) or []
         error_class = getattr(error, "error_class", "unknown") if error else "unknown"
 
-        # Build file-level patches list expected by GitHubPRCreator
-        patches = [{"file_path": fp, "fixed_content": patch} for fp in files[:3]] if files else []
-        if not patches and patch:
-            patches = [{"file_path": "fix.patch", "fixed_content": patch}]
+        patches = (
+            [{"file_path": fp, "unified_diff": patch_diff} for fp in files[:5]]
+            if files and patch_diff
+            else []
+        )
+        if not patches:
+            logger.warning("No files/diff to create PR for fix %s", fix_id)
+            return None
 
         creator = GitHubPRCreator()
         result = await creator.create_pr(
@@ -93,7 +91,9 @@ async def _create_pr(fix_id: str, fix, error, notes: str | None) -> str | None:
             fix_id=fix_id,
             error_class=error_class,
             patches=patches,
-            fix_explanation=notes or f"Auto-fix for {error_class} (confidence {int((fix.confidence or 0) * 100)}%)",
+            fix_explanation=notes
+            or f"Approved fix for {error_class} (confidence {int((fix.confidence or 0) * 100)}%)",
+            draft=False,
         )
 
         if result:
@@ -103,28 +103,37 @@ async def _create_pr(fix_id: str, fix, error, notes: str | None) -> str | None:
                 fix_id, "accepted", notes, pr_url=pr_url, pr_number=pr_number
             )
             return pr_url
-
     except Exception as e:
         logger.warning("PR creation failed for fix %s: %s", fix_id, e)
-
     return None
 
 
-# ── Endpoints ─────────────────────────────────────────────────
+def _resolve_actor(request: Request) -> str:
+    jwt_user = getattr(request.state, "jwt_user", None)
+    if jwt_user and jwt_user not in ("admin-token", "service-api-key"):
+        return str(jwt_user)
+    return request.headers.get("X-Reviewer", jwt_user or "hitl-reviewer")
+
 
 @router.get("/fixes/{fix_id}", response_model=FixResponse, summary="Get fix by ID")
 async def get_fix(fix_id: str) -> FixResponse:
     try:
         fix = await get_postgres().get_fix(fix_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
     return FixResponse(
-        id=fix.id, error_id=fix.error_id, confidence=fix.confidence,
-        strategy=fix.strategy, validation_pass=fix.validation_pass,
-        outcome=fix.outcome, pr_url=fix.pr_url, lines_changed=fix.lines_changed,
-        files_changed=fix.files_changed, created_at=fix.created_at,
+        id=fix.id,
+        error_id=fix.error_id,
+        confidence=fix.confidence,
+        strategy=fix.strategy,
+        validation_pass=fix.validation_pass,
+        outcome=fix.outcome,
+        pr_url=fix.pr_url,
+        lines_changed=fix.lines_changed,
+        files_changed=fix.files_changed,
+        created_at=fix.created_at,
     )
 
 
@@ -133,24 +142,28 @@ async def approve_fix(fix_id: str, body: FixApprovalRequest, request: Request) -
     pg = get_postgres()
     try:
         fix = await pg.get_fix(fix_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
+
+    if fix.outcome in ("accepted", "auto_merged"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Fix is already '{fix.outcome}'",
+        )
 
     prev_outcome = fix.outcome
     await pg.update_fix_outcome(fix_id, "accepted", body.reviewer_notes)
 
-    # Fetch linked error for repo resolution & audit context
     error = None
     try:
         error = await pg.get_error(str(fix.error_id))
     except Exception:
         pass
 
-    actor = request.headers.get("X-Reviewer", "hitl-reviewer")
+    actor = _resolve_actor(request)
 
-    # ── 1. Write audit log ──────────────────────────────────────
     await _write_audit(
         action="fix_approved",
         fix_id=fix_id,
@@ -165,24 +178,15 @@ async def approve_fix(fix_id: str, body: FixApprovalRequest, request: Request) -
         },
     )
 
-    # ── 2. Create PR directly ────────────────────────────────────
-    pr_url = None
-    if body.create_pr:
-        # Also push to queue in case a Celery worker picks it up later (idempotent)
-        try:
-            from storage.redis_client import get_redis
-            await get_redis().push_task("dara:output", {"action": "create_pr", "fix_id": fix_id})
-        except Exception:
-            pass
-
-        # Always attempt direct PR creation (works without Celery)
+    pr_url = fix.pr_url
+    if body.create_pr and not pr_url:
         pr_url = await _create_pr(fix_id, fix, error, body.reviewer_notes)
 
     logger.info("Fix approved fix_id=%s pr_url=%s", fix_id, pr_url)
 
-    # ── 3. Slack notification ───────────────────────────────────
     try:
         from output.slack_notifier import SlackNotifier
+
         notifier = SlackNotifier()
         conf = float(fix.confidence or 0)
         await notifier.send_simple(
@@ -194,16 +198,18 @@ async def approve_fix(fix_id: str, body: FixApprovalRequest, request: Request) -
     except Exception as slack_err:
         logger.debug("Slack notification skipped: %s", slack_err)
 
-    # ── 4. Publish SSE event ────────────────────────────────────
     try:
         from api.events.broadcaster import get_broadcaster
-        await get_broadcaster().publish({
-            "type": "fix.approved",
-            "fix_id": fix_id,
-            "actor": actor,
-            "pr_url": pr_url,
-            "error_class": getattr(error, "error_class", ""),
-        })
+
+        await get_broadcaster().publish(
+            {
+                "type": "fix.approved",
+                "fix_id": fix_id,
+                "actor": actor,
+                "pr_url": pr_url,
+                "error_class": getattr(error, "error_class", ""),
+            }
+        )
     except Exception:
         pass
 
@@ -215,10 +221,13 @@ async def reject_fix(fix_id: str, body: FixRejectionRequest, request: Request) -
     pg = get_postgres()
     try:
         fix = await pg.get_fix(fix_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
+
+    if fix.outcome == "rejected":
+        raise HTTPException(status_code=409, detail="Fix is already 'rejected'")
 
     error = None
     try:
@@ -229,9 +238,8 @@ async def reject_fix(fix_id: str, body: FixRejectionRequest, request: Request) -
     prev_outcome = fix.outcome
     await pg.update_fix_outcome(fix_id, "rejected", body.reason)
 
-    actor = request.headers.get("X-Reviewer", "hitl-reviewer")
+    actor = _resolve_actor(request)
 
-    # Write audit log
     await _write_audit(
         action="fix_rejected",
         fix_id=fix_id,
@@ -245,29 +253,43 @@ async def reject_fix(fix_id: str, body: FixRejectionRequest, request: Request) -
         },
     )
 
+    try:
+        from agents.memory import PatternMemory
+
+        await PatternMemory(postgres=pg).record_failure(
+            error_class=getattr(error, "error_class", "") or "unknown",
+            root_cause="",
+            failure_reason=body.reason,
+            fix_id=fix_id,
+        )
+    except Exception as mem_err:
+        logger.debug("PatternMemory failure recording skipped: %s", mem_err)
+
     logger.info("Fix rejected fix_id=%s", fix_id)
 
-    # ── Slack notification ──────────────────────────────────────
     try:
         from output.slack_notifier import SlackNotifier
+
         notifier = SlackNotifier()
         await notifier.send_simple(
             f":x: *Fix Rejected* by `{actor}`\n"
             f"• Fix: `{fix_id[:12]}` | Error: `{getattr(error, 'error_class', 'unknown')}`\n"
-            f"• Reason: {body.reason or '_no reason given_'}"
+            f"• Reason: {body.reason}"
         )
     except Exception as slack_err:
         logger.debug("Slack notification skipped: %s", slack_err)
 
-    # ── Publish SSE event ────────────────────────────────────────
     try:
         from api.events.broadcaster import get_broadcaster
-        await get_broadcaster().publish({
-            "type": "fix.rejected",
-            "fix_id": fix_id,
-            "actor": actor,
-            "error_class": getattr(error, "error_class", ""),
-        })
+
+        await get_broadcaster().publish(
+            {
+                "type": "fix.rejected",
+                "fix_id": fix_id,
+                "actor": actor,
+                "error_class": getattr(error, "error_class", ""),
+            }
+        )
     except Exception:
         pass
 
@@ -278,13 +300,17 @@ async def reject_fix(fix_id: str, body: FixRejectionRequest, request: Request) -
 async def get_validation(fix_id: str) -> dict:
     try:
         from storage.redis_client import get_redis
+
         cached = await get_redis().get_json(f"validation:{fix_id}")
         if cached:
             return cached
     except Exception:
         pass
 
-    fix = await get_postgres().get_fix(fix_id)
+    try:
+        fix = await get_postgres().get_fix(fix_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
     return {
@@ -294,4 +320,3 @@ async def get_validation(fix_id: str) -> dict:
         "semgrep_results": fix.semgrep_results or {},
         "coverage_delta": fix.coverage_delta,
     }
-

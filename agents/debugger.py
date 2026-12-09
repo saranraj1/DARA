@@ -99,7 +99,11 @@ class DebuggerAgent:
 
     def _parse(self, raw: str, error: dict) -> RootCauseResult:
         data = self._extract_json(raw)
-        conf = min(1.0, max(0.0, float(data.get("confidence", 0.3))))
+        try:
+            conf_raw = data.get("confidence", 0.3)
+            conf = min(1.0, max(0.0, float(conf_raw if conf_raw is not None else 0.3)))
+        except (TypeError, ValueError):
+            conf = 0.3
         strategy = data.get("suggested_strategy", "llm_single_file")
         if strategy not in VALID_STRATEGIES:
             strategy = "llm_single_file"

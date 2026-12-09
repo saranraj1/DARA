@@ -41,6 +41,7 @@ class BaseFixStrategy(ABC):
 
     def _base_context(self, bundle, root_cause, error: dict) -> str:
         """Common context block used by all strategies."""
+        sec_block = f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
         return (
             f"Error class : {error.get('error_class', 'unknown')}\n"
             f"Service     : {error.get('service', 'unknown')}\n"
@@ -51,6 +52,7 @@ class BaseFixStrategy(ABC):
             f"Strategy    : {root_cause.suggested_strategy}\n"
             f"Confidence  : {root_cause.confidence:.2f}\n\n"
             f"Erroring code:\n```\n{(bundle.erroring_code or 'N/A')[:1500]}\n```"
+            f"{sec_block}"
         )
 
 

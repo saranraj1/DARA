@@ -9,12 +9,29 @@ from workers.main import celery_app
 logger = logging.getLogger(__name__)
 
 
+_worker_loop_id: int | None = None
+
+
+def _reset_async_singletons() -> None:
+    """Reset module-level client singletons when the worker event loop changes."""
+    import storage.neo4j_client as neo_mod
+    import storage.postgres as pg_mod
+    import storage.qdrant_client as qd_mod
+    import storage.redis_client as red_mod
+
+    pg_mod._postgres_instance = None
+    red_mod._redis_instance = None
+    neo_mod._neo4j_instance = None
+    qd_mod._qdrant_instance = None
+
+
 def _run(coro):
     """
     Run a coroutine from a synchronous Celery task.
     Reuses an existing event loop if one is already set, otherwise creates a
-    fresh one. This avoids the 'cannot re-enter event loop' error.
+    fresh one and resets cached async pools so they do not bind to a closed loop.
     """
+    global _worker_loop_id
     try:
         loop = asyncio.get_event_loop()
         if loop.is_closed():
@@ -22,6 +39,10 @@ def _run(coro):
     except RuntimeError:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+
+    if _worker_loop_id is not None and _worker_loop_id != id(loop):
+        _reset_async_singletons()
+    _worker_loop_id = id(loop)
     return loop.run_until_complete(coro)
 
 
@@ -94,13 +115,26 @@ def index_repository(self, repo_path: str, service_name: str,
 
 
 async def _index(repo_path: str, service_name: str, extensions: list) -> dict:
+    import os
     from pathlib import Path
 
     from config.llm_router import get_llm_router
+    from config.settings import get_settings
     from context.ast_chunker import ASTChunker
     from context.retriever import ContextRetriever
+    from patch.workspace_manager import safe_join
     from storage.qdrant_client import get_qdrant
     from storage.redis_client import get_redis
+
+    cwd_root = Path(os.getcwd()).resolve()
+    mirror_root = Path(os.path.abspath(get_settings().workspace_mirror_dir or os.getcwd()))
+    if repo_path in (".", "./"):
+        resolved_repo = cwd_root
+    else:
+        try:
+            resolved_repo = safe_join(cwd_root, repo_path)
+        except ValueError:
+            resolved_repo = safe_join(mirror_root, repo_path)
 
     redis = get_redis()
     llm = get_llm_router(redis_client=redis.client)
@@ -110,7 +144,7 @@ async def _index(repo_path: str, service_name: str, extensions: list) -> dict:
 
     all_chunks, files = [], 0
     for ext in extensions:
-        for fp in Path(repo_path).rglob(f"*{ext}"):
+        for fp in resolved_repo.rglob(f"*{ext}"):
             if any(s in fp.parts for s in SKIP):
                 continue
             chunks = chunker.chunk_file(str(fp), service=service_name)

@@ -10,6 +10,7 @@ from sqlalchemy import engine_from_config, pool
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import importlib.util  # noqa: E402
 from config.settings import get_settings  # noqa: E402
 
 settings = get_settings()
@@ -21,10 +22,14 @@ config.set_main_option("sqlalchemy.url", settings.sync_postgres_url)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# target_metadata = None → we use explicit migration files, not autogenerate.
-# This avoids importing storage/__init__.py (neo4j/redis/qdrant) which triggers
-# MemoryError on Windows when the neo4j driver initialises outside Docker.
-target_metadata = None
+# Load storage/models.py directly so Alembic autogenerate tracks Base.metadata
+# without eagerly importing storage/__init__.py (neo4j/qdrant).
+_models_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "storage", "models.py")
+_spec = importlib.util.spec_from_file_location("storage_models_alembic", _models_path)
+assert _spec and _spec.loader
+_models_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_models_mod)
+target_metadata = _models_mod.Base.metadata
 
 
 def run_migrations_offline() -> None:

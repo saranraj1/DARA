@@ -15,10 +15,15 @@ Endpoints:
 """
 from __future__ import annotations
 
+import asyncio
+import hmac
 import logging
+import os
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import APIKeyHeader
+from pydantic import BaseModel, Field
 
 from config.settings import get_settings
 from storage.postgres import get_postgres
@@ -28,6 +33,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 _admin_key_header = APIKeyHeader(name="X-Admin-Token", auto_error=False)
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _parse_uuid(raw_id: str, field_name: str = "id") -> uuid.UUID:
+    """Validate and parse a UUID string, raising HTTP 422 on malformed input."""
+    try:
+        return uuid.UUID(str(raw_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid {field_name}: must be a valid UUID",
+        ) from exc
 
 
 async def _require_admin(
@@ -44,8 +61,8 @@ async def _require_admin(
         return  # JWT already validated by middleware — allow
 
     settings = get_settings()
-    expected = getattr(settings, "admin_api_key", None) or "dara-admin-secret"
-    if not token or token != expected:
+    expected = (getattr(settings, "admin_api_key", "") or "").strip()
+    if not expected or not token or not hmac.compare_digest(token, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-Admin-Token",
@@ -55,16 +72,14 @@ async def _require_admin(
 def _get_org_id(request: "Request") -> str:
     """
     Extract the active org_id for multi-tenant DB scoping.
-    Priority: X-Org-Id header → JWT org claim → default.
-    Frontend api.ts always sends X-Org-Id from localStorage.
+    Priority: verified JWT org claim -> X-Org-Id header -> default.
     """
-    org = request.headers.get("X-Org-Id", "").strip()
-    if org:
-        return org
-    # Fallback: JWT org claim attached by verify_token middleware
     org = getattr(request.state, "jwt_org", "").strip()
     if org:
         return org
+    header_org = request.headers.get("X-Org-Id", "").strip()
+    if header_org:
+        return header_org
     return get_settings().default_org_id
 
 
@@ -168,15 +183,16 @@ async def admin_errors(
 @router.get("/errors/{error_id}", summary="Full error detail", dependencies=[Depends(_require_admin)])
 async def admin_error_detail(error_id: str) -> dict:
     """Returns the complete error record including stack trace and all metadata."""
-    from sqlalchemy import select
+    from sqlalchemy import func, select
     from storage.models import Error, Fix
+
+    parsed_id = _parse_uuid(error_id, "error_id")
     postgres = get_postgres()
     async with postgres.session() as sess:
-        e = await sess.get(Error, error_id)
+        e = await sess.get(Error, parsed_id)
         if not e:
             raise HTTPException(status_code=404, detail="Error not found")
         # Count linked fixes
-        from sqlalchemy import func
         fix_count = await sess.scalar(select(func.count(Fix.id)).where(Fix.error_id == e.id))
         fixes = (await sess.execute(
             select(Fix).where(Fix.error_id == e.id).order_by(Fix.created_at.desc()).limit(5)
@@ -210,21 +226,24 @@ async def admin_fixes(
     """Paginated fixes list with optional outcome filter."""
     from sqlalchemy import func, select
 
-    from storage.models import Fix
+    from storage.models import Error, Fix
 
     postgres = get_postgres()
     offset = (page - 1) * page_size
 
     async with postgres.session() as sess:
-        q = select(Fix).order_by(Fix.created_at.desc())
+        q = (
+            select(Fix, Error.error_class, Error.service)
+            .outerjoin(Error, Fix.error_id == Error.id)
+            .order_by(Fix.created_at.desc())
+        )
+        count_q = select(func.count(Fix.id))
         if outcome:
             q = q.where(Fix.outcome == outcome)
+            count_q = count_q.where(Fix.outcome == outcome)
 
-        count_q = select(func.count()).select_from(
-            (q if not outcome else select(Fix).where(Fix.outcome == outcome)).subquery()
-        )
         total = await sess.scalar(count_q)
-        rows = (await sess.execute(q.offset(offset).limit(page_size))).scalars().all()
+        rows = (await sess.execute(q.offset(offset).limit(page_size))).all()
 
     return {
         "total": total or 0,
@@ -233,6 +252,8 @@ async def admin_fixes(
         "items": [
             {
                 "id": str(r.id), "error_id": str(r.error_id),
+                "error_class": err_class or "unknown_class",
+                "service": service or "",
                 "strategy": r.strategy, "confidence": r.confidence,
                 "outcome": r.outcome, "pr_url": r.pr_url,
                 "files_changed": r.files_changed,
@@ -246,7 +267,7 @@ async def admin_fixes(
                 "patch_preview": (r.patch_content or "")[:800],
                 "test_results": r.test_results or {},
             }
-            for r in rows
+            for r, err_class, service in rows
         ],
     }
 
@@ -256,9 +277,11 @@ async def admin_fix_detail(fix_id: str) -> dict:
     """Returns the complete fix record including patch content and validation results."""
     from sqlalchemy import select
     from storage.models import Fix, Error, AuditLog
+
+    parsed_id = _parse_uuid(fix_id, "fix_id")
     postgres = get_postgres()
     async with postgres.session() as sess:
-        f = await sess.get(Fix, fix_id)
+        f = await sess.get(Fix, parsed_id)
         if not f:
             raise HTTPException(status_code=404, detail="Fix not found")
         # Linked error
@@ -377,9 +400,25 @@ async def admin_reindex(
     repo_path: str = Query("."),
 ) -> dict:
     """Enqueue a repo re-index task via Celery."""
+    from pathlib import Path
+    from patch.workspace_manager import safe_join
+
+    try:
+        workspace_root = Path(os.path.abspath(get_settings().workspace_mirror_dir or os.getcwd()))
+        cwd_root = Path(os.getcwd()).resolve()
+        if repo_path in (".", "./"):
+            validated_path = str(cwd_root)
+        else:
+            try:
+                validated_path = str(safe_join(cwd_root, repo_path))
+            except ValueError:
+                validated_path = str(safe_join(workspace_root, repo_path))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid repo_path: {exc}") from exc
+
     try:
         from workers.tasks import index_repository
-        task = index_repository.delay(repo_path, service, [".py"])
+        task = index_repository.delay(validated_path, service, [".py"])
         logger.info("admin_reindex: enqueued task_id=%s service=%s", task.id, service)
         return {"task_id": task.id, "status": "enqueued", "service": service}
     except Exception as e:
@@ -390,10 +429,11 @@ async def admin_reindex(
 @router.get("/pipeline/{error_id}", summary="Full pipeline state", dependencies=[Depends(_require_admin)])
 async def admin_pipeline(error_id: str) -> dict:
     """Returns error + pipeline run + associated fix for a given error_id."""
+    parsed_id = _parse_uuid(error_id, "error_id")
     postgres = get_postgres()
     redis = get_redis()
 
-    error = await postgres.get_error(error_id)
+    error = await postgres.get_error(str(parsed_id))
     if not error:
         raise HTTPException(status_code=404, detail="Error not found")
 
@@ -500,7 +540,7 @@ async def admin_strategies() -> dict:
                     Error.error_class,
                     func.count(Fix.id).label("total_uses"),
                     func.sum(
-                        sa_case((Fix.outcome == "accepted", 1), else_=0)
+                        sa_case((Fix.outcome.in_(("accepted", "auto_merged")), 1), else_=0)
                     ).label("accepted"),
                     func.avg(Fix.confidence).label("avg_confidence"),
                     func.max(Fix.created_at).label("last_used"),
@@ -545,30 +585,87 @@ async def admin_throughput() -> dict:
 
     postgres = get_postgres()
     now = datetime.now(timezone.utc)
-    buckets = []
+    since = now - timedelta(minutes=60)
+    bucket_starts = [now - timedelta(minutes=(i + 1) * 5) for i in range(11, -1, -1)]
+    ingested_counts = [0] * 12
+    fixed_counts = [0] * 12
+
+    def _bucket_index(ts: datetime) -> int | None:
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        delta_min = (now - ts).total_seconds() / 60.0
+        if delta_min < 0 or delta_min > 60:
+            return None
+        idx_from_end = min(int(delta_min // 5), 11)
+        return 11 - idx_from_end
 
     async with postgres.session() as sess:
-        for i in range(11, -1, -1):
-            bucket_start = now - timedelta(minutes=(i + 1) * 5)
-            bucket_end   = now - timedelta(minutes=i * 5)
-            label = bucket_start.strftime("%H:%M")
-
-            err_count = await sess.scalar(
-                select(func.count(Error.id)).where(
-                    Error.created_at >= bucket_start,
-                    Error.created_at <  bucket_end,
+        try:
+            err_rows = (
+                await sess.execute(
+                    select(
+                        func.date_trunc("minute", Error.created_at).label("minute"),
+                        func.count(Error.id).label("cnt"),
+                    )
+                    .where(Error.created_at >= since)
+                    .group_by(func.date_trunc("minute", Error.created_at))
                 )
-            ) or 0
-
-            fix_count = await sess.scalar(
-                select(func.count(Fix.id)).where(
-                    Fix.outcome == "accepted",
-                    Fix.approved_at >= bucket_start,
-                    Fix.approved_at <  bucket_end,
+            ).all()
+            fix_rows = (
+                await sess.execute(
+                    select(
+                        func.date_trunc("minute", Fix.approved_at).label("minute"),
+                        func.count(Fix.id).label("cnt"),
+                    )
+                    .where(
+                        Fix.outcome.in_(("accepted", "auto_merged")),
+                        Fix.approved_at >= since,
+                    )
+                    .group_by(func.date_trunc("minute", Fix.approved_at))
                 )
-            ) or 0
+            ).all()
+            for r in err_rows:
+                if r.minute is not None:
+                    b = _bucket_index(r.minute)
+                    if b is not None:
+                        ingested_counts[b] += int(r.cnt or 0)
+            for r in fix_rows:
+                if r.minute is not None:
+                    b = _bucket_index(r.minute)
+                    if b is not None:
+                        fixed_counts[b] += int(r.cnt or 0)
+        except Exception:
+            await sess.rollback()
+            err_ts_rows = (
+                await sess.execute(select(Error.created_at).where(Error.created_at >= since))
+            ).scalars().all()
+            fix_ts_rows = (
+                await sess.execute(
+                    select(Fix.approved_at).where(
+                        Fix.outcome.in_(("accepted", "auto_merged")),
+                        Fix.approved_at >= since,
+                    )
+                )
+            ).scalars().all()
+            for ts in err_ts_rows:
+                if ts is not None:
+                    b = _bucket_index(ts)
+                    if b is not None:
+                        ingested_counts[b] += 1
+            for ts in fix_ts_rows:
+                if ts is not None:
+                    b = _bucket_index(ts)
+                    if b is not None:
+                        fixed_counts[b] += 1
 
-            buckets.append({"label": label, "ingested": err_count, "fixed": fix_count})
+    buckets = [
+        {
+            "label": bucket_starts[i].strftime("%H:%M"),
+            "ingested": ingested_counts[i],
+            "fixed": fixed_counts[i],
+        }
+        for i in range(12)
+    ]
 
     return {"buckets": buckets}
 
@@ -646,6 +743,7 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
                 for r in rows
             ]
         except Exception as tbl_err:
+            await sess.rollback()
             logger.debug("anomaly_alerts table not available: %s", tbl_err)
 
         # Live rate-spike fallback (always runs)
@@ -710,7 +808,7 @@ async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
                     func.date_trunc("week", Fix.created_at).label("week"),
                     func.count(Fix.id).label("total"),
                     func.sum(
-                        sa_case((Fix.outcome == "accepted", 1), else_=0)
+                        sa_case((Fix.outcome.in_(("accepted", "auto_merged")), 1), else_=0)
                     ).label("accepted"),
                     func.avg(Fix.confidence).label("avg_confidence"),
                 )
@@ -731,13 +829,14 @@ async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
                     "avg_confidence": round(float(r.avg_confidence or 0) * 100, 1),
                 })
         except Exception as e:
+            await sess.rollback()
             logger.warning("confidence-trend query failed: %s — returning empty", e)
             # Fallback: return a simple approved/total count without week grouping
             try:
                 total = await sess.scalar(select(func.count(Fix.id)).where(Fix.created_at >= since)) or 0
                 accepted = await sess.scalar(
                     select(func.count(Fix.id))
-                    .where(Fix.created_at >= since, Fix.outcome == "accepted")
+                    .where(Fix.created_at >= since, Fix.outcome.in_(("accepted", "auto_merged")))
                 ) or 0
                 if total > 0:
                     from datetime import datetime as dt2
@@ -806,77 +905,66 @@ async def admin_analyse_error(error_id: str) -> dict:
     Returns 202 with a task_id. Poll GET /admin/errors/{error_id}
     for status — 'analyzing' → 'fixed' | 'escalated'.
     """
-    from fastapi import BackgroundTasks
-    from fastapi.responses import JSONResponse
-
+    parsed_id = str(_parse_uuid(error_id, "error_id"))
     postgres = get_postgres()
-    error = await postgres.get_error(error_id)
-    if not error:
-        raise HTTPException(status_code=404, detail="Error not found")
 
-    if error.status not in ("pending", "failed"):
+    claimed = await postgres.claim_error_for_analysis(parsed_id)
+    if not claimed:
+        error = await postgres.get_error(parsed_id)
+        if not error:
+            raise HTTPException(status_code=404, detail="Error not found")
         return {
             "status": "skipped",
             "reason": f"Error is already in state '{error.status}'",
-            "error_id": error_id,
+            "error_id": parsed_id,
         }
 
-    # Mark as analyzing immediately so the UI can reflect it
-    try:
-        from sqlalchemy import update
-        from storage.models import Error as ErrorModel
-        async with postgres.session() as sess:
-            await sess.execute(
-                update(ErrorModel)
-                .where(ErrorModel.id == error_id)
-                .values(status="analyzing")
-            )
-            await sess.commit()
-    except Exception as e:
-        logger.warning("Could not mark analyzing: %s", e)
-
-    # Try Celery first (non-blocking), fall back to direct background run
+    # Try Celery first (non-blocking), fall back to tracked background run
     task_id = None
     try:
         from workers.tasks import analyze_error
-        result = analyze_error.delay(error_id, priority="P1")
+        result = analyze_error.delay(parsed_id, priority="P1")
         task_id = result.id
-        logger.info("Queued via Celery: task_id=%s error_id=%s", task_id, error_id)
+        logger.info("Queued via Celery: task_id=%s error_id=%s", task_id, parsed_id)
     except Exception as celery_err:
         logger.warning("Celery unavailable (%s), running inline", celery_err)
-        # Run inline as async background task
-        import asyncio
 
         async def _run_inline():
             try:
-                from config.llm_router import get_llm_router
                 from agents.orchestrator import Orchestrator
+                from api.events.broadcaster import get_broadcaster
+                from config.llm_router import get_llm_router
                 from storage.redis_client import get_redis
+
                 redis = get_redis()
                 llm = get_llm_router(redis_client=redis.client)
                 orch = Orchestrator(postgres=postgres, redis=redis, llm_router=llm, repo_path=".")
-                result = await orch.run(error_id)
-                # Publish to SSE
-                from api.events.broadcaster import get_broadcaster
+                res = await orch.run(parsed_id)
                 await get_broadcaster().publish({
                     "type": "fix.new",
-                    "error_id": error_id,
-                    "status": result.status,
-                    "fix_id": result.fix_id,
+                    "error_id": parsed_id,
+                    "status": res.status,
+                    "fix_id": res.fix_id,
                 })
-                logger.info("Inline pipeline done: %s → %s", error_id, result.status)
+                logger.info("Inline pipeline done: %s → %s", parsed_id, res.status)
             except Exception as e:
-                logger.error("Inline pipeline failed for %s: %s", error_id, e)
+                logger.error("Inline pipeline failed for %s: %s", parsed_id, e)
+                try:
+                    await postgres.update_error_status(parsed_id, "failed")
+                except Exception as reset_err:
+                    logger.warning("Could not reset error %s to failed: %s", parsed_id, reset_err)
 
-        asyncio.create_task(_run_inline())
-        task_id = f"inline-{error_id[:8]}"
+        bg_task = asyncio.create_task(_run_inline())
+        _background_tasks.add(bg_task)
+        bg_task.add_done_callback(_background_tasks.discard)
+        task_id = f"inline-{parsed_id[:8]}"
 
     # Publish SSE event — client knows analysis started
     try:
         from api.events.broadcaster import get_broadcaster
         await get_broadcaster().publish({
             "type": "error.analyzing",
-            "error_id": error_id,
+            "error_id": parsed_id,
             "task_id": task_id,
         })
     except Exception:
@@ -884,9 +972,9 @@ async def admin_analyse_error(error_id: str) -> dict:
 
     return {
         "status": "queued",
-        "error_id": error_id,
+        "error_id": parsed_id,
         "task_id": task_id,
-        "poll": f"/api/v1/admin/errors/{error_id}",
+        "poll": f"/api/v1/admin/errors/{parsed_id}",
     }
 
 
@@ -1042,44 +1130,52 @@ async def admin_rate_limits() -> dict:
     Returns hit counts, limits, TTL, and blocked status.
     Falls back gracefully if no keys exist.
     """
-    import re
-
     redis = get_redis()
     entries = []
 
     try:
         client = redis.client
-        keys = await client.keys("ratelimit:*")
+        keys = []
+        async for key in client.scan_iter(match="ratelimit:*", count=100):
+            keys.append(key)
+            if len(keys) >= 100:
+                break
 
-        for key in keys[:100]:  # cap at 100
-            key_str = key.decode() if isinstance(key, bytes) else key
-            try:
-                val = await client.get(key)
-                ttl = await client.ttl(key)
-                hits = int(val or 0)
+        if keys:
+            async with client.pipeline(transaction=False) as pipe:
+                for key in keys:
+                    pipe.get(key)
+                    pipe.ttl(key)
+                results = await pipe.execute()
 
-                # Parse key: ratelimit:<endpoint>:<identifier>
-                parts = key_str.split(":", 2)
-                endpoint = parts[1] if len(parts) > 1 else ""
-                identifier = parts[2] if len(parts) > 2 else key_str
+            settings = get_settings()
+            limit = getattr(settings, "rate_limit_per_minute", 100)
+            window = 60
 
-                # Determine limit from settings (default 100/min)
-                settings = get_settings()
-                limit = getattr(settings, "rate_limit_per_minute", 100)
-                window = 60
+            for idx, key in enumerate(keys):
+                key_str = key.decode() if isinstance(key, bytes) else key
+                try:
+                    val = results[idx * 2]
+                    ttl = results[idx * 2 + 1]
+                    hits = int(val or 0)
 
-                entries.append({
-                    "key": key_str,
-                    "endpoint": endpoint,
-                    "identifier": identifier,
-                    "hits": hits,
-                    "limit": limit,
-                    "window_seconds": window,
-                    "blocked": hits >= limit,
-                    "ttl_seconds": max(ttl, 0),
-                })
-            except Exception:
-                continue
+                    # Parse key: ratelimit:<endpoint>:<identifier>
+                    parts = key_str.split(":", 2)
+                    endpoint = parts[1] if len(parts) > 1 else ""
+                    identifier = parts[2] if len(parts) > 2 else key_str
+
+                    entries.append({
+                        "key": key_str,
+                        "endpoint": endpoint,
+                        "identifier": identifier,
+                        "hits": hits,
+                        "limit": limit,
+                        "window_seconds": window,
+                        "blocked": hits >= limit,
+                        "ttl_seconds": max(int(ttl or 0), 0),
+                    })
+                except Exception:
+                    continue
 
         blocked = sum(1 for e in entries if e["blocked"])
         return {
@@ -1209,8 +1305,6 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
                 except Exception as audit_exc:
                     logger.warning("Could not write audit for pattern %s: %s", pattern.id, audit_exc)
 
-            await sess.commit()
-
         promoted = [
             {
                 "id": str(p.id),
@@ -1231,7 +1325,7 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
         try:
             from api.events.broadcaster import get_broadcaster
             await get_broadcaster().publish({
-                "event": "patterns_promoted",
+                "type": "patterns.promoted",
                 "count": len(promoted),
                 "pattern_ids": [p["id"] for p in promoted],
             })
@@ -1255,7 +1349,7 @@ async def pattern_stats() -> dict:
     Returns aggregate stats for the pattern library:
     active count, inactive count, avg success rate, top error classes.
     """
-    from sqlalchemy import select, func
+    from sqlalchemy import case as sa_case, func, select
     from storage.models import PatternLibrary
 
     postgres = get_postgres()
@@ -1264,8 +1358,19 @@ async def pattern_stats() -> dict:
             select(
                 func.count().label("total"),
                 func.sum(
-                    PatternLibrary.is_active.cast(type_=None)  # cast to int
+                    sa_case((PatternLibrary.is_active == True, 1), else_=0)  # noqa: E712
                 ).label("active_raw"),
+                func.sum(
+                    sa_case(
+                        (
+                            (PatternLibrary.is_active == False)  # noqa: E712
+                            & (PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED)
+                            & (PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("promo_raw"),
                 func.avg(PatternLibrary.success_rate).label("avg_success_rate"),
                 func.avg(PatternLibrary.times_used).label("avg_times_used"),
             )
@@ -1284,12 +1389,16 @@ async def pattern_stats() -> dict:
         active = int(totals.active_raw or 0)
     except Exception:
         active = 0
+    try:
+        candidates = int(totals.promo_raw or 0)
+    except Exception:
+        candidates = 0
 
     return {
         "total_patterns": total,
         "active_patterns": active,
         "inactive_patterns": total - active,
-        "promotion_candidates": 0,  # filled by frontend via /promotion-candidates
+        "promotion_candidates": candidates,
         "avg_success_rate": round(float(totals.avg_success_rate or 0), 3),
         "avg_times_used": round(float(totals.avg_times_used or 0), 1),
         "top_error_classes": [
@@ -1297,3 +1406,35 @@ async def pattern_stats() -> dict:
             for r in top_rows
         ],
     }
+
+
+# ── Multi-Repo Policy Management ──────────────────────────────────────────────
+
+class RepoPolicyRequest(BaseModel):
+    repo_full_name: str = Field(..., min_length=3, description="GitHub owner/repo slug")
+    default_branch: str = Field(default="main", min_length=1)
+    language: str = Field(default="python", min_length=1)
+    repair_mode: str = Field(default="draft_only", pattern="^(draft_only|auto_merge)$")
+    test_command: str | None = Field(default=None)
+    auto_merge_min_confidence: float = Field(default=0.88, ge=0.0, le=1.0)
+    require_repro_test: bool = Field(default=True)
+    is_active: bool = Field(default=True)
+
+
+@router.get("/policies", summary="List configured repo repair policies", dependencies=[Depends(_require_admin)])
+async def admin_list_policies() -> dict:
+    """List all repository repair policies controlling workspace execution & PR modes."""
+    postgres = get_postgres()
+    items = await postgres.list_repo_policies()
+    return {"count": len(items), "items": items}
+
+
+@router.put("/policies/{service_name}", summary="Create or update a service repo policy", dependencies=[Depends(_require_admin)])
+async def admin_upsert_policy(service_name: str, body: RepoPolicyRequest) -> dict:
+    """Create or update a service's repository mapping and PR repair mode policy."""
+    postgres = get_postgres()
+    saved = await postgres.upsert_repo_policy({
+        "service_name": service_name,
+        **body.model_dump(),
+    })
+    return {"status": "saved", "policy": saved}

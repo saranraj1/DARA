@@ -70,7 +70,7 @@ class ErrorClassifier:
                     **error,
                     "error_class": class_name,
                     "priority": priority,
-                    "auto_fix_eligible": auto_fix and error.get("auto_fix_eligible", False),
+                    "auto_fix_eligible": auto_fix,
                     "classification_method": "rule_based",
                 }
 

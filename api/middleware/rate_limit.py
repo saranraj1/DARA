@@ -1,21 +1,11 @@
 """
-DARA — Per-Key Rate Limiting Middleware (Week 10-11)
-=====================================================
-Sliding window rate limiter using Redis INCR + EXPIRE.
-
-Features:
-  - Per-API-key sliding window (default: 60 req/min)
-  - Returns 429 with Retry-After header
-  - Dev bypass: X-API-Key: dara-dev-token skips all limits
-  - Falls back gracefully if Redis is unavailable (allow request)
-  - Metrics: emits rate_limit_hits counter
-
-Usage (wired in api/main.py middleware chain):
-    from api.middleware.rate_limit import RateLimitMiddleware
-    app.add_middleware(RateLimitMiddleware)
+DARA — Per-Key Rate Limiting Middleware
+======================================
+Sliding window rate limiter using shared Redis client INCR + EXPIRE.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 
@@ -28,53 +18,50 @@ from config.settings import get_settings
 logger = logging.getLogger(__name__)
 
 DEV_TOKENS = {"dara-dev-token", "dara-test-token"}
-# Paths that are always exempt from rate limiting
-EXEMPT_PATHS = {"/health", "/api/v1/metrics", "/docs", "/openapi.json", "/redoc"}
+EXEMPT_PATHS = {"/health", "/health/ready", "/metrics", "/api/v1/metrics", "/docs", "/openapi.json", "/redoc"}
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
-    Sliding window rate limiter.
-    Key = API key from X-API-Key header, falls back to client IP.
+    Fixed/sliding window rate limiter.
+    Key = hashed API key/JWT subject or client IP.
     Window = 60 seconds. Limit = settings.rate_limit_per_minute.
     """
 
     async def dispatch(self, request: Request, call_next):
-        # Always exempt certain paths
-        if request.url.path in EXEMPT_PATHS:
-            return await call_next(request)
-
-        # Dev bypass
-        api_key = request.headers.get("X-API-Key", "")
-        if api_key in DEV_TOKENS:
+        if request.method == "OPTIONS" or request.url.path in EXEMPT_PATHS:
             return await call_next(request)
 
         settings = get_settings()
-        limit = settings.rate_limit_per_minute
+        api_key = request.headers.get("X-API-Key", "")
+        if not settings.is_production and api_key in DEV_TOKENS:
+            return await call_next(request)
 
-        # Determine the rate-limit key (API key or IP)
+        limit = settings.rate_limit_per_minute
         if api_key:
-            rl_key = f"ratelimit:key:{api_key}"
+            key_hash = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+            rl_key = f"ratelimit:key:{key_hash}"
         else:
             client_ip = request.client.host if request.client else "unknown"
             rl_key = f"ratelimit:ip:{client_ip}"
 
-        # Apply rate limit via Redis (non-blocking fallback if Redis unavailable)
         try:
             redis = await self._get_redis()
             if redis:
                 current = await self._check_and_increment(redis, rl_key, window=60)
                 if current > limit:
-                    # Emit metric
                     try:
                         from monitoring.metrics import rate_limit_hits
+
                         rate_limit_hits.labels(key_type="api_key" if api_key else "ip").inc()
                     except Exception:
                         pass
                     retry_after = 60 - (int(time.time()) % 60)
                     logger.warning(
                         "Rate limit exceeded: key=%s count=%d limit=%d",
-                        rl_key[:30], current, limit,
+                        rl_key[:30],
+                        current,
+                        limit,
                     )
                     return JSONResponse(
                         status_code=429,
@@ -91,24 +78,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
     async def _get_redis(self):
-        """Lazy-load the shared Redis async client."""
+        """Return the shared async Redis client (avoids per-request connection pool leaks)."""
         try:
-            import redis.asyncio as aioredis
-            settings = get_settings()
-            # Build URL (handles password)
-            url = str(settings.redis_url)
-            return aioredis.from_url(url, decode_responses=True, socket_timeout=0.5)
+            from storage.redis_client import get_redis
+
+            return get_redis().client
         except Exception:
             return None
 
     async def _check_and_increment(self, redis, key: str, window: int) -> int:
         """
-        Increment the counter for this key in a sliding window.
-        Uses INCR + EXPIRE (atomic via pipelining).
-        Returns the current count after increment.
+        Increment the counter for this key and ensure TTL is set cleanly.
+        Uses INCR + EXPIRE via pipeline without resetting an active window.
         """
         pipe = redis.pipeline()
         pipe.incr(key)
-        pipe.expire(key, window)
+        pipe.expire(key, window, nx=True)
         results = await pipe.execute()
         return int(results[0])

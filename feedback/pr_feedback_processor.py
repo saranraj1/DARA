@@ -258,7 +258,14 @@ class PRFeedbackProcessor:
         if not self._postgres:
             return None, None, None
         try:
-            fix_row = await self._postgres.get_fix_by_id(fix_id)
+            import hashlib
+            fix_row = None
+            if callable(getattr(type(self._postgres), "get_fix", None)):
+                fix_row = await self._postgres.get_fix(fix_id)
+            elif hasattr(self._postgres, "get_fix_by_id"):
+                fix_row = await self._postgres.get_fix_by_id(fix_id)
+            elif hasattr(self._postgres, "get_fix"):
+                fix_row = await self._postgres.get_fix(fix_id)
             if not fix_row:
                 logger.debug("PRFeedback: fix_id=%s not found in DB", fix_id)
                 return None, None, None
@@ -269,9 +276,8 @@ class PRFeedbackProcessor:
                 err_row = await self._postgres.get_error(error_id)
                 if err_row:
                     error_class = getattr(err_row, "error_class", "") or ""
-                    # Derive signature_hash from error_class (same as PatternMemory)
-                    import hashlib
-                    sig_hash = hashlib.sha256(error_class.encode()).hexdigest()[:16]
+                    # Derive signature_hash matching MemoryConsolidationAgent._compute_signature_hash
+                    sig_hash = hashlib.sha256(f"{error_class}|".encode()).hexdigest()[:32]
             return error_id or None, error_class or None, sig_hash or None
         except Exception as exc:
             logger.warning("PRFeedback: _load_fix_context failed: %s", exc)

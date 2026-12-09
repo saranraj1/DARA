@@ -44,25 +44,25 @@ celery_app.conf.beat_schedule = {
         "task": "workers.tasks.index_repository",
         "schedule": crontab(hour=2, minute=0),
         "args": [".", "dara-self", [".py"]],
-        "options": {"queue": "low_priority"},
+        "options": {"queue": "dara:indexing"},
     },
     # Clean up stale pipelines every 6 hours
     "cleanup-stale-pipelines": {
         "task": "workers.tasks.cleanup_stale_pipelines",
         "schedule": crontab(minute=0, hour="*/6"),
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
     # Warm stats cache every hour
     "warm-stats-cache": {
         "task": "workers.tasks.warm_stats_cache",
         "schedule": crontab(minute=0),
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
     # Deactivate low-success patterns weekly (Sunday 3AM)
     "optimize-pattern-library": {
         "task": "workers.tasks.optimize_pattern_library",
         "schedule": crontab(hour=3, minute=0, day_of_week="sunday"),
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
 
     # ── Phase 3: Reflexive memory ──────────────────────────────
@@ -71,31 +71,31 @@ celery_app.conf.beat_schedule = {
     "strategy-monitor-scan": {
         "task": "workers.tasks.strategy_monitor_scan",
         "schedule": crontab(minute=0),          # every hour
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
     # Strategy evaluator: A/B test all pending variants, promote winners
     "run-strategy-evaluations": {
         "task": "workers.tasks.run_strategy_evaluations",
         "schedule": crontab(hour=3, minute=0),  # daily 3:00 AM UTC
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
     # Anomaly detection: Z-score scan on TimescaleDB metrics
     "run-anomaly-detection": {
         "task": "workers.tasks.run_anomaly_detection",
         "schedule": 120.0,                      # every 2 minutes (seconds float)
-        "options": {"queue": "maintenance"},
+        "options": {"queue": "dara:maintenance"},
     },
     # Fine-tuning data export: curated triples → MinIO (Sunday 1AM)
     "export-fine-tuning-data": {
         "task": "workers.tasks.export_fine_tuning_data",
         "schedule": crontab(hour=1, minute=0, day_of_week="sunday"),
-        "options": {"queue": "low_priority"},
+        "options": {"queue": "dara:maintenance"},
     },
 }
 
 celery_app.conf.timezone = "UTC"
 celery_app.conf.task_queues = {
-    "default": {},       # analyze_error goes here
-    "low_priority": {},  # index_repository, export
-    "maintenance": {},   # beat tasks, strategy ops
+    "dara:analysis": {},
+    "dara:indexing": {},
+    "dara:maintenance": {},
 }

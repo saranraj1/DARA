@@ -1,33 +1,86 @@
 from __future__ import annotations
 
+import asyncio
+import base64
 import logging
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
+_SAFE_REPO_RE = re.compile(r"^[a-zA-Z0-9_.\-]+/[a-zA-Z0-9_.\-]+$")
+
+
+def _sanitize_segment(raw: str, max_len: int = 32) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_\-]", "-", (raw or "").lower()).strip("-")
+    return cleaned[:max_len] or "fix"
+
+
+def _validate_rel_path(fp: str) -> str:
+    clean = (fp or "").replace("\\", "/").lstrip("/")
+    if not clean or ".." in clean.split("/") or any(c in clean for c in ("?", "#", "\x00")):
+        raise ValueError(f"Unsafe patch file_path rejected: {fp!r}")
+    return clean
+
 
 class GitHubPRCreator:
     """
-    Creates GitHub Pull Requests with the generated patch using GitHub REST API.
-    Auth priority: GITHUB_PAT (if set) → GitHub App installation token.
-    Graceful degradation: returns None if not configured.
+    Creates GitHub Pull Requests using Git Data API (atomic multi-file tree/commit)
+    from either `fixed_content` or `unified_diff`.
+    Defaults to opening Draft PRs (`draft=True`) unless explicitly overridden by policy.
     """
 
     def __init__(self) -> None:
         self._settings = get_settings()
 
     async def _get_token(self) -> str | None:
-        """
-        Returns the best available token:
-        1. GITHUB_PAT from settings/env (direct, no expiry issues)
-        2. GitHub App installation token (JWT-based, 1h expiry)
-        """
         pat = getattr(self._settings, "github_pat", None)
         if pat and pat.strip():
             logger.debug("GitHubPR: using GITHUB_PAT")
             return pat.strip()
         return await self._get_installation_token()
+
+    @staticmethod
+    def _apply_unified_diff_to_text(original: str, unified_diff: str, file_path: str) -> str | None:
+        """Apply unified_diff to remote file content in an isolated temp dir."""
+        if not unified_diff or not unified_diff.strip():
+            return None
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dara_gh_diff_"))
+        try:
+            target = tmp_dir / file_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(original, encoding="utf-8")
+
+            if shutil.which("git"):
+                p1 = subprocess.run(
+                    ["git", "apply", "--whitespace=fix", "-"],
+                    input=unified_diff,
+                    capture_output=True,
+                    text=True,
+                    cwd=str(tmp_dir),
+                    timeout=10,
+                )
+                if p1.returncode == 0 and target.exists():
+                    return target.read_text(encoding="utf-8")
+
+            if shutil.which("patch"):
+                p2 = subprocess.run(
+                    ["patch", "-p1", "--output=-"],
+                    input=original + "\n" + unified_diff,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if p2.returncode == 0:
+                    return p2.stdout
+            return None
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     async def create_pr(
         self,
@@ -37,95 +90,205 @@ class GitHubPRCreator:
         patches: list[dict],
         fix_explanation: str,
         branch_name: str | None = None,
+        draft: bool = True,
+        verification_summary: dict | None = None,
     ) -> dict | None:
+        if not _SAFE_REPO_RE.match(repo_full_name or "") or ".." in repo_full_name:
+            logger.error("GitHubPR: unsafe repo_full_name rejected: %r", repo_full_name)
+            return None
+
         token = await self._get_token()
         if not token:
-            logger.warning("GitHubPR: no token available (set GITHUB_PAT or check GitHub App), skipping PR creation")
+            logger.warning("GitHubPR: no token available (set GITHUB_PAT or GitHub App), skipping PR")
             return None
 
         import httpx
-        branch = branch_name or f"dara/fix-{error_class.lower()}-{fix_id[:8]}"
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28"}
+
+        safe_err = _sanitize_segment(error_class, 28)
+        branch = branch_name or f"dara/fix-{safe_err}-{fix_id[:8]}"
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
         base_url = f"https://api.github.com/repos/{repo_full_name}"
 
         async with httpx.AsyncClient(headers=headers, timeout=30) as client:
-            # 1. Get default branch SHA
             repo_resp = await client.get(base_url)
             if repo_resp.status_code != 200:
                 logger.error("GitHubPR: cannot fetch repo: %s", repo_resp.text[:200])
                 return None
             default_branch = repo_resp.json().get("default_branch", "main")
+
             ref_resp = await client.get(f"{base_url}/git/refs/heads/{default_branch}")
             if ref_resp.status_code != 200:
                 logger.error("GitHubPR: cannot fetch ref: %s", ref_resp.text[:200])
                 return None
             base_sha = ref_resp.json()["object"]["sha"]
 
-            # 2. Create feature branch
-            br_resp = await client.post(f"{base_url}/git/refs",
-                json={"ref": f"refs/heads/{branch}", "sha": base_sha})
+            commit_resp = await client.get(f"{base_url}/git/commits/{base_sha}")
+            if commit_resp.status_code != 200:
+                logger.error("GitHubPR: cannot fetch base commit: %s", commit_resp.text[:200])
+                return None
+            base_tree_sha = commit_resp.json()["tree"]["sha"]
+
+            # Ensure branch exists
+            br_resp = await client.post(
+                f"{base_url}/git/refs",
+                json={"ref": f"refs/heads/{branch}", "sha": base_sha},
+            )
             if br_resp.status_code not in (200, 201, 422):
                 logger.error("GitHubPR: branch creation failed: %s", br_resp.text[:200])
                 return None
 
-            # 3. Apply patches as file updates
-            for patch in patches[:3]:
-                fp = patch.get("file_path","")
-                fixed = patch.get("fixed_content","")
-                if not fp or not fixed:
+            # Build atomic Git blobs + tree entries
+            tree_items: list[dict] = []
+            for patch in patches[:5]:
+                try:
+                    fp = _validate_rel_path(patch.get("file_path", ""))
+                except ValueError as exc:
+                    logger.warning("GitHubPR: %s", exc)
                     continue
-                import base64
-                file_resp = await client.get(f"{base_url}/contents/{fp}",
-                                              params={"ref": branch})
-                file_sha = file_resp.json().get("sha") if file_resp.status_code == 200 else None
-                body = {"message": f"fix: {error_class} - DARA auto-fix",
-                        "content": base64.b64encode(fixed.encode()).decode(),
-                        "branch": branch}
-                if file_sha:
-                    body["sha"] = file_sha
-                await client.put(f"{base_url}/contents/{fp}", json=body)
 
-            # 4. Create PR
-            pr_body = (
-                f"## DARA Auto-Fix\n\n"
-                f"**Fix ID:** `{fix_id}`\n\n"
-                f"**Summary:** {fix_explanation}\n\n"
-                f"---\n*Generated by DARA - Distributed Architecture Root-cause Agent*"
+                fixed_content = patch.get("fixed_content")
+                if not fixed_content and patch.get("unified_diff"):
+                    orig_resp = await client.get(
+                        f"{base_url}/contents/{fp}",
+                        params={"ref": default_branch},
+                    )
+                    original_text = ""
+                    if orig_resp.status_code == 200:
+                        b64 = orig_resp.json().get("content", "")
+                        if b64:
+                            original_text = base64.b64decode(b64).decode("utf-8", errors="replace")
+                    fixed_content = await asyncio.to_thread(
+                        self._apply_unified_diff_to_text,
+                        original_text,
+                        patch["unified_diff"],
+                        fp,
+                    )
+
+                if not fixed_content:
+                    logger.warning("GitHubPR: could not resolve patched content for %s", fp)
+                    continue
+
+                blob_resp = await client.post(
+                    f"{base_url}/git/blobs",
+                    json={"content": fixed_content, "encoding": "utf-8"},
+                )
+                if blob_resp.status_code not in (200, 201):
+                    logger.error("GitHubPR: blob creation failed for %s: %s", fp, blob_resp.text[:200])
+                    return None
+                tree_items.append(
+                    {
+                        "path": fp,
+                        "mode": "100644",
+                        "type": "blob",
+                        "sha": blob_resp.json()["sha"],
+                    }
+                )
+
+            if not tree_items:
+                logger.error("GitHubPR: zero valid patched blobs — aborting empty PR")
+                return None
+
+            tree_resp = await client.post(
+                f"{base_url}/git/trees",
+                json={"base_tree": base_tree_sha, "tree": tree_items},
             )
-            pr_resp = await client.post(f"{base_url}/pulls", json={
-                "title": f"fix: {error_class} (DARA auto-fix)",
-                "body": pr_body, "head": branch, "base": default_branch,
-                "draft": True,
-            })
+            if tree_resp.status_code not in (200, 201):
+                logger.error("GitHubPR: tree creation failed: %s", tree_resp.text[:200])
+                return None
+
+            new_commit_resp = await client.post(
+                f"{base_url}/git/commits",
+                json={
+                    "message": f"fix({safe_err}): {fix_explanation[:120]}",
+                    "tree": tree_resp.json()["sha"],
+                    "parents": [base_sha],
+                },
+            )
+            if new_commit_resp.status_code not in (200, 201):
+                logger.error("GitHubPR: commit creation failed: %s", new_commit_resp.text[:200])
+                return None
+
+            upd_ref_resp = await client.patch(
+                f"{base_url}/git/refs/heads/{branch}",
+                json={"sha": new_commit_resp.json()["sha"], "force": True},
+            )
+            if upd_ref_resp.status_code not in (200, 201):
+                logger.error("GitHubPR: branch ref update failed: %s", upd_ref_resp.text[:200])
+                return None
+
+            dossier = ""
+            if verification_summary:
+                dossier = (
+                    "\n### Verification Dossier\n"
+                    f"- **Sandbox Docker:** `{verification_summary.get('used_docker', False)}`\n"
+                    f"- **Fail-to-Pass Verified:** `{verification_summary.get('repro_verified', False)}`\n"
+                    f"- **Tests Passed:** `{verification_summary.get('tests_passed', 0)}/{verification_summary.get('test_count', 0)}`\n"
+                    f"- **Blast Radius Risk:** `{verification_summary.get('blast_risk', 'unknown')}`\n"
+                )
+
+            pr_body = (
+                f"## DARA Automated Fix\n\n"
+                f"**Fix ID:** `{fix_id}`\n\n"
+                f"**Summary:** {fix_explanation}\n"
+                f"{dossier}\n"
+                f"---\n*Generated by DARA — Distributed Architecture Root-cause Agent*"
+            )
+            pr_resp = await client.post(
+                f"{base_url}/pulls",
+                json={
+                    "title": f"fix: {error_class} (DARA)",
+                    "body": pr_body,
+                    "head": branch,
+                    "base": default_branch,
+                    "draft": draft,
+                },
+            )
             if pr_resp.status_code not in (200, 201):
                 logger.error("GitHubPR: PR creation failed: %s", pr_resp.text[:200])
                 return None
 
             pr_data = pr_resp.json()
-            logger.info("GitHubPR: created PR #%d: %s", pr_data.get("number"), pr_data.get("html_url"))
-            return {"pr_url": pr_data.get("html_url"), "pr_number": pr_data.get("number"),
-                    "branch": branch}
+            logger.info("GitHubPR: created PR #%s: %s", pr_data.get("number"), pr_data.get("html_url"))
+            return {
+                "pr_url": pr_data.get("html_url"),
+                "pr_number": pr_data.get("number"),
+                "branch": branch,
+                "draft": draft,
+            }
 
     async def _get_installation_token(self) -> str | None:
         try:
             import time
 
             import jwt
+
             pem_path = self._settings.resolved_pem_path
-            if not pem_path or not __import__("pathlib").Path(pem_path).exists():
+            if not pem_path:
                 return None
-            pem = __import__("pathlib").Path(pem_path).read_text()
-            payload = {"iat": int(time.time()) - 60, "exp": int(time.time()) + 600,
-                       "iss": self._settings.github_app_id}
+            p = Path(pem_path)
+            if not p.exists():
+                return None
+            pem = await asyncio.to_thread(p.read_text, encoding="utf-8")
+            payload = {
+                "iat": int(time.time()) - 60,
+                "exp": int(time.time()) + 600,
+                "iss": self._settings.github_app_id,
+            }
             jwt_token = jwt.encode(payload, pem, algorithm="RS256")
             import httpx
-            async with httpx.AsyncClient() as client:
+
+            async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.post(
                     f"https://api.github.com/app/installations/{self._settings.github_installation_id}/access_tokens",
-                    headers={"Authorization": f"Bearer {jwt_token}",
-                             "Accept": "application/vnd.github+json",
-                             "X-GitHub-Api-Version": "2022-11-28"},
+                    headers={
+                        "Authorization": f"Bearer {jwt_token}",
+                        "Accept": "application/vnd.github+json",
+                        "X-GitHub-Api-Version": "2022-11-28",
+                    },
                 )
                 if resp.status_code == 201:
                     return resp.json().get("token")
@@ -135,124 +298,73 @@ class GitHubPRCreator:
             logger.warning("GitHubPR: install token error: %s", e)
             return None
 
-    # ── Week 12: Distributed PR creation ─────────────────────
-
     async def create_distributed_pr(
         self,
-        fault_cascade,   # FaultCascade
-        fix_per_service: dict[str, dict],  # {service_name: {repo, patches, fix_explanation}}
+        fault_cascade,
+        fix_per_service: dict[str, dict],
     ) -> list[dict]:
-        """
-        Creates one GitHub PR per affected service repo.
-        PRs cross-reference each other in their body.
-
-        Args:
-            fault_cascade: FaultCascade with trace_id, affected_services
-            fix_per_service: dict mapping service_name to fix info
-                {
-                  "payment-svc": {
-                    "repo_full_name": "org/payment",
-                    "patches": [{"file_path": "...", "fixed_content": "..."}],
-                    "fix_explanation": "...",
-                  }
-                }
-
-        Returns:
-            List of PR result dicts (one per service with a fix).
-        """
-        trace_short = fault_cascade.trace_id[:8]
+        trace_short = _sanitize_segment(fault_cascade.trace_id[:8], 8)
         total_services = len(fix_per_service)
         created_prs: list[dict] = []
 
-        # First pass: create all PRs, collect URLs
         pr_results: dict[str, dict | None] = {}
-        for idx, (service_name, fix_info) in enumerate(fix_per_service.items(), 1):
+        for service_name, fix_info in fix_per_service.items():
             repo = fix_info.get("repo_full_name", "")
             if not repo:
-                logger.warning(
-                    "create_distributed_pr: no repo for service %s, skipping", service_name
-                )
+                logger.warning("create_distributed_pr: no repo for service %s, skipping", service_name)
                 pr_results[service_name] = None
                 continue
 
-            branch = f"dara/distributed-fix-{trace_short}-{service_name[:12]}"
+            safe_svc = _sanitize_segment(service_name, 12)
+            branch = f"dara/distributed-fix-{trace_short}-{safe_svc}"
             explanation = fix_info.get("fix_explanation", "Distributed bug fix")
 
-            pr = await self.create_pr(
+            res = await self.create_pr(
                 repo_full_name=repo,
-                fix_id=f"{trace_short}-{idx}",
-                error_class=f"distributed_bug (trace {trace_short})",
+                fix_id=trace_short,
+                error_class=fault_cascade.root_error_class or "distributed_error",
                 patches=fix_info.get("patches", []),
                 fix_explanation=explanation,
                 branch_name=branch,
             )
-            pr_results[service_name] = pr
-            if pr:
-                created_prs.append({
-                    "service_name": service_name,
-                    "repo": repo,
-                    **pr,
-                })
+            pr_results[service_name] = res
+            if res:
+                created_prs.append({"service": service_name, **res})
 
-        # Second pass: add cross-reference comments to all created PRs
-        all_pr_urls = [r["pr_url"] for r in created_prs if r.get("pr_url")]
-        if len(all_pr_urls) > 1:
-            token = await self._get_installation_token()
+        if len(created_prs) > 1:
+            token = await self._get_token()
             if token:
-                await self._add_crossref_comments(
-                    created_prs, all_pr_urls, fault_cascade, token
-                )
+                import httpx
 
-        logger.info(
-            "create_distributed_pr: created %d/%d PRs for trace %s",
-            len(created_prs), total_services, trace_short,
-        )
-        return created_prs
-
-    async def _add_crossref_comments(
-        self,
-        created_prs: list[dict],
-        all_pr_urls: list[str],
-        fault_cascade,
-        token: str,
-    ) -> None:
-        """Add a cross-reference comment to each PR listing the other fix PRs."""
-        import httpx
-
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-        }
-
-        for pr_info in created_prs:
-            repo = pr_info.get("repo", "")
-            pr_number = pr_info.get("pr_number")
-            if not repo or not pr_number:
-                continue
-
-            other_urls = [u for u in all_pr_urls if u != pr_info.get("pr_url")]
-            other_links = "\n".join(f"- {u}" for u in other_urls)
-
-            comment_body = (
-                f"## 🔗 Distributed Fix — Cross-References\n\n"
-                f"This PR is **part {created_prs.index(pr_info) + 1}/"
-                f"{len(created_prs)}** of a distributed bug fix.\n\n"
-                f"**Trace ID:** `{fault_cascade.trace_id}`  \n"
-                f"**Root service:** `{fault_cascade.root_service}`  \n"
-                f"**Propagation:** {' → '.join(fault_cascade.propagation_path)}\n\n"
-                f"### Other PRs in this fix\n{other_links}\n\n"
-                f"*All PRs must be merged together for the full fix to take effect.*\n"
-                f"*Generated by DARA Distributed Bug Fixer.*"
-            )
-            try:
+                headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                }
                 async with httpx.AsyncClient(headers=headers, timeout=15) as client:
-                    await client.post(
-                        f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments",
-                        json={"body": comment_body},
-                    )
-            except Exception as e:
-                logger.warning(
-                    "create_distributed_pr: crossref comment failed for %s#%s: %s",
-                    repo, pr_number, e,
-                )
+                    for pr in created_prs:
+                        svc = pr["service"]
+                        pr_num = pr.get("pr_number")
+                        repo = fix_per_service[svc].get("repo_full_name", "")
+                        if not pr_num or not repo or not _SAFE_REPO_RE.match(repo):
+                            continue
+                        others = [
+                            f"- `{o['service']}`: {o['pr_url']}"
+                            for o in created_prs
+                            if o["service"] != svc
+                        ]
+                        comment = (
+                            f"### Distributed Fault Cascade Fix ({total_services} services)\n"
+                            f"**Trace ID:** `{fault_cascade.trace_id}`\n"
+                            f"**Root Cause Service:** `{fault_cascade.root_service}`\n\n"
+                            f"**Related PRs:**\n" + "\n".join(others)
+                        )
+                        try:
+                            await client.post(
+                                f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments",
+                                json={"body": comment},
+                            )
+                        except Exception as exc:
+                            logger.warning("Cross-ref comment failed for %s: %s", svc, exc)
 
+        return created_prs

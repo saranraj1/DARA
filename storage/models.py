@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -100,8 +101,15 @@ class Fix(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    error_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    error_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("errors.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("pipeline_runs.id", ondelete="SET NULL"),
+    )
     patch_content: Mapped[str] = mapped_column(Text, nullable=False)
     files_changed: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     lines_changed: Mapped[int | None] = mapped_column(Integer)
@@ -136,6 +144,7 @@ class Fix(Base):
             name="chk_fixes_outcome",
         ),
         Index("idx_fixes_error_id", "error_id"),
+        Index("idx_fixes_pipeline_run_id", "pipeline_run_id"),
         Index("idx_fixes_outcome", "outcome"),
         Index("idx_fixes_confidence", "confidence"),
         Index("idx_fixes_created_at", "created_at"),
@@ -149,14 +158,18 @@ class PipelineRun(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    error_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    error_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("errors.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     status: Mapped[str] = mapped_column(
         String(30), nullable=False, server_default="started"
     )
     current_stage: Mapped[str | None] = mapped_column(String(50))
     stages_completed: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     error_message: Mapped[str | None] = mapped_column(Text)
-    run_metadata: Mapped[dict | None] = mapped_column(JSONB)
+    run_metadata: Mapped[dict | None] = mapped_column("metadata", JSONB)
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -189,10 +202,11 @@ class PatternLibrary(Base):
     error_class: Mapped[str] = mapped_column(String(100), nullable=False)
     error_signature: Mapped[str | None] = mapped_column(Text)  # regex or hash
     fix_template: Mapped[str] = mapped_column(Text, nullable=False)
+    example_fix: Mapped[str | None] = mapped_column(Text)
     language: Mapped[str | None] = mapped_column(String(50))
-    times_used: Mapped[int] = mapped_column(Integer, default=0)
-    success_rate: Mapped[float] = mapped_column(Float, default=0.0)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    times_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    success_rate: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -226,6 +240,7 @@ class AuditLog(Base):
     __table_args__ = (
         Index("idx_audit_log_action", "action"),
         Index("idx_audit_log_actor", "actor"),
+        Index("idx_audit_log_resource", "resource_type", "resource_id"),
         Index("idx_audit_log_created_at", "created_at"),
     )
 
@@ -256,13 +271,16 @@ class DistributedTrace(Base):
     # OTel span attributes: code.filepath, code.function, http.url, db.statement…
     attributes: Mapped[dict | None] = mapped_column(JSONB)
     events: Mapped[dict | None] = mapped_column(JSONB)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True, nullable=False
+    )
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     __table_args__ = (
         Index("idx_traces_trace_id", "trace_id"),
+        Index("idx_traces_trace_span", "trace_id", "span_id"),
         Index("idx_traces_service", "service_name"),
         Index("idx_traces_status", "status_code"),
         Index("idx_traces_started_at", "started_at"),
@@ -380,7 +398,10 @@ class StrategyVariant(Base):
     generated_by: Mapped[str] = mapped_column(
         String(50), server_default="llm", nullable=False
     )  # llm | human | seed
-    superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("strategy_variants.id", ondelete="SET NULL"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -404,10 +425,16 @@ class AbTestResult(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    variant_a_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    variant_b_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    variant_a_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("strategy_variants.id", ondelete="CASCADE"), nullable=False
+    )
+    variant_b_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("strategy_variants.id", ondelete="CASCADE"), nullable=False
+    )
     error_class: Mapped[str] = mapped_column(String(100), nullable=False)
-    case_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # → errors.id
+    case_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("errors.id", ondelete="SET NULL")
+    )  # -> errors.id
     winner: Mapped[str | None] = mapped_column(
         String(20)
     )  # variant_a | variant_b | draw | inconclusive
@@ -455,7 +482,7 @@ class AnomalyAlert(Base):
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     slack_notified: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
-    metadata_json: Mapped[dict | None] = mapped_column(JSONB)
+    metadata_json: Mapped[dict | None] = mapped_column("metadata", JSONB)
 
     __table_args__ = (
         Index("idx_anomaly_service", "service_name"),
@@ -489,4 +516,44 @@ class ExportRun(Base):
     __table_args__ = (
         Index("idx_export_exported_at", "exported_at"),
         Index("idx_export_status", "status"),
+    )
+
+
+class RepoPolicy(Base):
+    """Per-service/repository repair policy controlling Draft vs Ready/Auto-Merge PRs."""
+    __tablename__ = "repo_policies"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    service_name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    repo_full_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    default_branch: Mapped[str] = mapped_column(String(100), server_default="main", nullable=False)
+    language: Mapped[str] = mapped_column(String(50), server_default="python", nullable=False)
+    repair_mode: Mapped[str] = mapped_column(
+        String(20), server_default="draft_only", nullable=False
+    )  # draft_only | auto_pr | auto_merge
+    test_command: Mapped[str | None] = mapped_column(String(500))
+    auto_merge_min_confidence: Mapped[float] = mapped_column(
+        Float, server_default="0.88", default=0.88, nullable=False
+    )
+    require_repro_test: Mapped[bool] = mapped_column(
+        Boolean, server_default="true", default=True, nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, server_default="true", default=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "repair_mode IN ('draft_only', 'auto_pr', 'auto_merge')",
+            name="chk_repo_policies_repair_mode",
+        ),
+        Index("idx_repo_policies_service", "service_name"),
     )

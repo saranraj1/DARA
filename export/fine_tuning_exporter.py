@@ -187,19 +187,17 @@ class FineTuningExporter:
         self, since: datetime | None = None
     ) -> list[dict]:
         """
-        Fetch pipeline_runs with accepted fixes meeting quality thresholds.
-        Joins: pipeline_runs → errors → pattern_library (optional fix template).
+        Fetch fixes + errors meeting quality thresholds (including auto_merged).
         """
         try:
             from sqlalchemy import text
             q = self.QUALITY_THRESHOLDS
             since_clause = ""
             params: dict[str, Any] = {
-                "outcome": q["required_outcome"],
                 "min_confidence": q["min_confidence"],
             }
             if since:
-                since_clause = "AND pr.started_at > :since"
+                since_clause = "AND f.created_at > :since"
                 params["since"] = since
 
             sql = text(f"""
@@ -211,19 +209,20 @@ class FineTuningExporter:
                     e.service,
                     e.file_path,
                     e.line_number,
-                    pr.root_cause     AS root_cause_json,
-                    pr.fix_explanation,
-                    pr.fix_confidence,
-                    pr.fix_id,
-                    pr.outcome,
-                    pr.strategy       AS strategy_used,
-                    pr.started_at     AS pipeline_at
-                FROM pipeline_runs pr
-                JOIN errors e ON e.id = pr.error_id
-                WHERE pr.outcome     = :outcome
-                  AND (pr.fix_confidence IS NULL OR pr.fix_confidence >= :min_confidence)
+                    f.fix_explanation,
+                    f.confidence      AS fix_confidence,
+                    f.id              AS fix_id,
+                    f.outcome,
+                    f.strategy        AS strategy_used,
+                    f.patch_content,
+                    f.lines_changed,
+                    f.created_at      AS pipeline_at
+                FROM fixes f
+                JOIN errors e ON e.id = f.error_id
+                WHERE f.outcome IN ('accepted', 'auto_merged')
+                  AND (f.confidence IS NULL OR f.confidence >= :min_confidence)
                   {since_clause}
-                ORDER BY pr.started_at DESC
+                ORDER BY f.created_at DESC
                 LIMIT 5000
             """)
             pg = self._get_pg()
@@ -236,7 +235,7 @@ class FineTuningExporter:
 
     def _build_triple(self, row: dict) -> dict | None:
         """
-        Convert a pipeline_run row into an OpenAI chat-format training triple.
+        Convert a fix+error row into an OpenAI chat-format training triple.
         Returns None if quality gates fail.
         """
         try:
@@ -245,10 +244,26 @@ class FineTuningExporter:
             if row.get("fix_confidence") is not None and confidence < self.QUALITY_THRESHOLDS["min_confidence"]:
                 return None
 
+            # Quality gate: patch size (lines changed within min/max bounds)
+            lines_changed = row.get("lines_changed")
+            patch_content = (row.get("patch_content") or "").strip()
+            if lines_changed is None and patch_content:
+                lines_changed = sum(
+                    1
+                    for ln in patch_content.splitlines()
+                    if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
+                )
+            if lines_changed is not None:
+                lc = int(lines_changed)
+                if lc < self.QUALITY_THRESHOLDS["min_fix_lines"] or lc > self.QUALITY_THRESHOLDS["max_fix_lines"]:
+                    return None
+
             # Quality gate: fix_explanation has substance
             fix_explanation = (row.get("fix_explanation") or "").strip()
-            if len(fix_explanation.splitlines()) < self.QUALITY_THRESHOLDS["min_fix_lines"]:
-                if len(fix_explanation) < 50:
+            if not fix_explanation:
+                return None
+            if not patch_content and lines_changed is None:
+                if len(fix_explanation.splitlines()) < self.QUALITY_THRESHOLDS["min_fix_lines"] and len(fix_explanation) < 50:
                     return None
 
             # Build user message (error context)
@@ -320,15 +335,18 @@ class FineTuningExporter:
         from config.settings import get_settings
         settings = get_settings()
         bucket = getattr(settings, "minio_bucket", "dara-training-data")
-        endpoint = getattr(settings, "minio_endpoint", None)
-        access_key = getattr(settings, "minio_access_key", None)
-        secret_key = getattr(settings, "minio_secret_key", None)
+        raw_endpoint = getattr(settings, "minio_url", None) or getattr(settings, "minio_endpoint", None)
+        access_key = getattr(settings, "minio_root_user", None) or getattr(settings, "minio_access_key", None)
+        secret_key = getattr(settings, "minio_root_password", None) or getattr(settings, "minio_secret_key", None)
 
-        if not endpoint or not access_key or not secret_key:
+        if not raw_endpoint or not access_key or not secret_key:
             raise ValueError(
-                "MinIO not configured: set MINIO_ENDPOINT, MINIO_ACCESS_KEY, "
-                "MINIO_SECRET_KEY in environment. For local dev use .env.example."
+                "MinIO not configured: set MINIO_URL, MINIO_ROOT_USER, "
+                "MINIO_ROOT_PASSWORD in environment. For local dev use .env.example."
             )
+
+        secure = raw_endpoint.startswith("https://")
+        endpoint = raw_endpoint.replace("https://", "").replace("http://", "").rstrip("/")
 
         date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
         filename = f"dara_triples_{date_str}_{run_id[:8]}.jsonl"
@@ -344,7 +362,6 @@ class FineTuningExporter:
             from minio import Minio
             from minio.error import S3Error
 
-            secure = not endpoint.startswith("localhost")
             client = Minio(endpoint, access_key=access_key, secret_key=secret_key, secure=secure)
 
             # Create bucket if not exists

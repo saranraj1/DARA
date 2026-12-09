@@ -78,8 +78,8 @@ class GitHubSourceParser:
             "environment": "production",
             "severity": "low",
             "source": "github_actions",
-            "commit_sha": commit.get("id", "")[:40],
-            "branch": payload.get("ref", "").replace("refs/heads/", ""),
+            "commit_sha": (commit.get("id") or "")[:40] or None,
+            "branch": (payload.get("ref") or "").replace("refs/heads/", "") or None,
             "raw_payload": payload,
             "repo_full_name": repo.get("full_name"),
         }

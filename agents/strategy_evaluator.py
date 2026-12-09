@@ -603,12 +603,12 @@ class StrategyEvaluator:
                     e.message,
                     e.file_path,
                     e.stack_trace,
-                    pr.fix_explanation AS erroring_code
+                    f.fix_explanation AS erroring_code
                 FROM errors e
-                JOIN pipeline_runs pr ON pr.error_id = e.id
+                JOIN fixes f ON f.error_id = e.id
                 WHERE e.error_class = :ec
-                  AND pr.outcome    = 'accepted'
-                ORDER BY pr.started_at DESC
+                  AND f.outcome IN ('accepted', 'auto_merged')
+                ORDER BY f.created_at DESC
                 LIMIT :n
             """)
             async with pg.session() as sess:

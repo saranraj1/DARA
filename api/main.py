@@ -8,11 +8,12 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from api.middleware.auth import verify_token
 from api.middleware.logging import LoggingMiddleware
 from api.middleware.rate_limit import RateLimitMiddleware
 from api.routers import admin, auth, errors, fixes, health, metrics, traces, webhooks, events
@@ -96,42 +97,46 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ── Middleware (order matters — outermost runs first) ─────────
-
-app.add_middleware(LoggingMiddleware)
+# ── Middleware (Starlette executes last-added outermost) ─────────
+# Innermost: RateLimitMiddleware (runs inside CORS so OPTIONS & 429s get CORS/logging headers)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Admin-Token", "X-Org-Id"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Request-ID",
+        "X-Admin-Token",
+        "X-Org-Id",
+        "X-API-Key",
+        "X-Reviewer",
+    ],
 )
-# Rate limiting — applied INSIDE CORS so pre-flight OPTIONS requests are exempt.
-# Sliding window: settings.rate_limit_per_minute req/min per API key or IP.
-# Returns HTTP 429 + Retry-After header when exceeded.
-# Dev bypass: X-API-Key: dara-dev-token skips all limits.
-app.add_middleware(RateLimitMiddleware)
+# Outermost: LoggingMiddleware attaches X-Request-ID and logs all responses including 429/401
+app.add_middleware(LoggingMiddleware)
 
 # ── Prometheus metrics (HTTP request instrumentation) ────────
-# NB: Our metrics router already serves /metrics (Prometheus text format).
-# The instrumentator wraps HTTP request/response for per-endpoint latency.
 Instrumentator(
     should_group_status_codes=True,
     should_ignore_untemplated=True,
-    excluded_handlers=["/health", "/metrics"],
+    excluded_handlers=["/health", "/metrics", "/api/v1/metrics"],
 ).instrument(app)
 
 # ── Routers ───────────────────────────────────────────────────
+_auth_deps = [Depends(verify_token)]
 app.include_router(health.router, tags=["Health"])
-app.include_router(auth.router, tags=["Auth"])   # Phase 4 — public
-app.include_router(errors.router, prefix="/api/v1", tags=["Errors"])
-app.include_router(fixes.router, prefix="/api/v1", tags=["Fixes"])
-app.include_router(webhooks.router, prefix="/api/v1", tags=["Webhooks"])
+app.include_router(auth.router, tags=["Auth"])   # public login / refresh / logout
+app.include_router(errors.router, prefix="/api/v1", tags=["Errors"], dependencies=_auth_deps)
+app.include_router(fixes.router, prefix="/api/v1", tags=["Fixes"], dependencies=_auth_deps)
+app.include_router(webhooks.router, prefix="/api/v1", tags=["Webhooks"])  # HMAC-verified
 app.include_router(metrics.router, prefix="/api/v1", tags=["Metrics"])
-app.include_router(traces.router, prefix="/api/v1", tags=["Traces"])
-app.include_router(admin.router, tags=["Admin"])  # prefix set inside admin.py
-app.include_router(events.router, prefix="/api/v1", tags=["Events"])
-# RLHF feedback webhook (GitHub PR lifecycle events)
+app.include_router(traces.router, prefix="/api/v1", tags=["Traces"], dependencies=_auth_deps)
+app.include_router(admin.router, tags=["Admin"], dependencies=_auth_deps)
+app.include_router(events.router, prefix="/api/v1", tags=["Events"], dependencies=_auth_deps)
+# RLHF feedback webhook (GitHub PR lifecycle events, HMAC-verified)
 app.include_router(github_webhook_router, tags=["RLHF Feedback"])
 
 
