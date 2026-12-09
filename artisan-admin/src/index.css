@@ -30,7 +30,7 @@
     --secondary-foreground: 60 8% 80%;
 
     --muted: 220 11% 13%;
-    --muted-foreground: 220 8% 55%;
+    --muted-foreground: 220 10% 66%;
 
     --accent: 220 12% 16%;
     --accent-foreground: 60 12% 88%;
@@ -119,10 +119,10 @@
     background-size: 32px 32px;
   }
   .label-mono {
-    @apply font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground;
+    @apply font-mono text-[12px] uppercase tracking-[0.12em] text-muted-foreground;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] uppercase tracking-wider font-medium border;
+    @apply inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] uppercase tracking-wider font-medium border;
   }
   .blink { animation: blink 1.6s steps(2, end) infinite; }
 }

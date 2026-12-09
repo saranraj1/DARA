@@ -4,7 +4,7 @@ import { PanelHeader } from "@/components/PanelHeader";
 import { StatusChip, statusTone } from "@/components/StatusChip";
 import { fixes as seedFixes, makeLiveFix, type FixRow } from "@/lib/mock";
 import { rel, ts, short } from "@/lib/format";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Check, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLiveTail } from "@/hooks/useLiveTail";
@@ -283,6 +283,8 @@ export default function Fixes() {
 
       <Sheet open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
         <SheetContent side="right" className="w-full sm:max-w-3xl bg-background border-l border-border p-0 font-mono">
+          <SheetTitle className="sr-only">Fix review details</SheetTitle>
+          <SheetDescription className="sr-only">Diff preview, validation output, and approval actions for the selected fix.</SheetDescription>
           {open && (
             <FixDetail
               f={open}

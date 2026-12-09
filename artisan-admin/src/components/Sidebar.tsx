@@ -44,10 +44,10 @@ export function Sidebar() {
           </div>
           <div className="leading-tight">
             <div className="font-mono text-[13px] font-bold text-foreground tracking-tight">DARA</div>
-            <div className="label-mono text-[9px]">v0.4.2-rc1</div>
+            <div className="label-mono text-[11px]">v0.4.2-rc1</div>
           </div>
         </div>
-        <div className="mt-3 text-[10px] font-mono text-muted-foreground leading-tight">
+        <div className="mt-3 text-[11px] font-mono text-muted-foreground leading-snug">
           distributed architecture<br />root-cause agent
         </div>
       </div>
@@ -69,14 +69,13 @@ export function Sidebar() {
                       : "border-transparent text-sidebar-foreground hover:border-border hover:bg-sidebar-accent/50 hover:text-foreground",
                   )}
                 >
-                  <span className={cn("text-[10px] tabular-nums w-5", active ? "text-primary" : "text-muted-foreground")}>
+                  <span className={cn("text-[11px] tabular-nums w-5", active ? "text-primary" : "text-muted-foreground")}>
                     {n.key}
                   </span>
-                  <span className={cn("text-[10px] tracking-widest w-8", active ? "text-primary" : "text-muted-foreground/70")}>
+                  <span className={cn("text-[11px] tracking-widest w-8", active ? "text-primary" : "text-muted-foreground/70")}>
                     {n.short}
                   </span>
                   <span className="lowercase">{n.label}</span>
-                  {active && <span className="ml-auto text-primary blink">_</span>}
                 </NavLink>
               </li>
             );
@@ -86,7 +85,7 @@ export function Sidebar() {
 
       {/* footer */}
       <div className="border-t border-sidebar-border p-3 space-y-2">
-        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+        <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
           <span className="truncate">{demo ? "demo@preview" : `${user?.username || "operator"}@${user?.org_id || "default"}`}</span>
           {!demo && (
             <button
@@ -104,11 +103,11 @@ export function Sidebar() {
           href="/docs"
           target="_blank"
           rel="noreferrer"
-          className="block text-[10px] font-mono text-muted-foreground hover:text-primary transition-colors"
+          className="block text-[11px] font-mono text-muted-foreground hover:text-primary transition-colors"
         >
           → swagger / docs
         </a>
-        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground tabular-nums">
+        <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground tabular-nums">
           <span>{demo ? "demo mode" : "authenticated"}</span>
           <span>{time.toISOString().slice(11, 19)}Z</span>
         </div>

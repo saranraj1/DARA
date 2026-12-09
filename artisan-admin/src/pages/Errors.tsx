@@ -5,7 +5,7 @@ import { PanelHeader } from "@/components/PanelHeader";
 import { StatusChip, severityTone, statusTone } from "@/components/StatusChip";
 import { errors as seedErrors, makeLiveError, type ErrorRow } from "@/lib/mock";
 import { rel, ts, short } from "@/lib/format";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { ChevronLeft, ChevronRight, ExternalLink, Play, Search } from "lucide-react";
 import { useLiveTail } from "@/hooks/useLiveTail";
 import { LiveTailToggle } from "@/components/LiveTailToggle";
@@ -249,6 +249,8 @@ export default function Errors() {
 
       <Sheet open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
         <SheetContent side="right" className="w-full sm:max-w-2xl bg-background border-l border-border p-0 font-mono">
+          <SheetTitle className="sr-only">Error details</SheetTitle>
+          <SheetDescription className="sr-only">Stack trace, commit metadata, and pipeline actions for the selected error.</SheetDescription>
           {open && (
             <ErrorDetail
               e={open}
