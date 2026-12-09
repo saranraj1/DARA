@@ -1,5 +1,3 @@
-version: "3.8"
-
 # ============================================================
 # DARA — Full Local Development Stack
 # Run: docker compose -f docker-compose.dev.yml up -d
@@ -245,6 +243,102 @@ services:
       timeout: 5s
       retries: 3
 
+  # ── DARA FastAPI Backend ──────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    container_name: dara_api
+    profiles: ["app"]
+    <<: [*restart-policy, *default-logging]
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      ENVIRONMENT: development
+      POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
+      REDIS_URL: redis://:dara_dev@redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: dara_dev
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: dara
+      MINIO_ROOT_PASSWORD: dara_dev_secret
+      WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+    ports:
+      - "8000:8000"
+    volumes:
+      - repo_mirrors:/var/lib/dara/repos
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── DARA Celery Worker ────────────────────────────────────
+  celery_worker:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    container_name: dara_celery_worker
+    profiles: ["app"]
+    <<: [*restart-policy, *default-logging]
+    command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--loglevel=info"]
+    environment:
+      ENVIRONMENT: development
+      POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
+      REDIS_URL: redis://:dara_dev@redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: dara_dev
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: dara
+      MINIO_ROOT_PASSWORD: dara_dev_secret
+      WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+    volumes:
+      - repo_mirrors:/var/lib/dara/repos
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── DARA Celery Beat Scheduler ────────────────────────────
+  celery_beat:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    container_name: dara_celery_beat
+    profiles: ["app"]
+    <<: [*restart-policy, *default-logging]
+    command: ["celery", "-A", "workers.main", "beat", "--loglevel=info"]
+    environment:
+      ENVIRONMENT: development
+      POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
+      REDIS_URL: redis://:dara_dev@redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── DARA Admin Frontend ───────────────────────────────────
+  artisan-admin:
+    build:
+      context: ./artisan-admin
+      dockerfile: Dockerfile
+    container_name: dara_admin_ui
+    profiles: ["app"]
+    <<: [*restart-policy, *default-logging]
+    ports:
+      - "8082:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:
@@ -255,6 +349,7 @@ volumes:
   minio_data:
   prometheus_data:
   grafana_data:
+  repo_mirrors:
 
 networks:
   default:

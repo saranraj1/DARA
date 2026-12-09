@@ -17,7 +17,7 @@ export function usePersistedBool(key: string, initial: boolean) {
   const setValue = useCallback((v: boolean | ((prev: boolean) => boolean)) => {
     setValueRaw(prev => {
       const next = typeof v === "function" ? (v as (p: boolean) => boolean)(prev) : v;
-      try { localStorage.setItem(keyRef.current, next ? "1" : "0"); } catch { }
+      try { localStorage.setItem(keyRef.current, next ? "1" : "0"); } catch { /* ignore storage errors */ }
       return next;
     });
   }, []);

@@ -6,63 +6,79 @@ import { audit as seedAudit, type AuditRow } from "@/lib/mock";
 import { ts, short } from "@/lib/format";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, isDemoMode, type AdminAuditItem } from "@/lib/api";
+
+function mapAudit(raw: AdminAuditItem): AuditRow {
+  let actionVal: AuditRow["action"] = "approved";
+  if (raw.action === "fix_rejected" || raw.action === "rejected" || String(raw.action).includes("reject")) {
+    actionVal = "rejected";
+  }
+  const confRaw = raw.confidence ?? 0.8;
+  const confidence = Math.round(confRaw <= 1.0 ? confRaw * 100 : confRaw);
+  return {
+    id: raw.id,
+    timestamp: raw.created_at,
+    action: actionVal,
+    fix_id: raw.fix_id || "unknown_fix",
+    error_class: raw.error_class || "unknown_class",
+    reviewer: raw.reviewer || "system",
+    comment: raw.comment || undefined,
+    confidence,
+  };
+}
+
+function csvCell(v: string | number | undefined): string {
+  const s = String(v ?? "");
+  return `"${s.replace(/"/g, '""')}"`;
+}
 
 export default function Audit() {
-  const [data, setData] = useState<AuditRow[]>(seedAudit);
+  const demo = isDemoMode();
+  const [data, setData] = useState<AuditRow[]>(() => (demo ? seedAudit : []));
   const [action, setAction] = useState("all");
   const [reviewer, setReviewer] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadAuditLogs = useCallback(async () => {
-    setLoading(true);
+    if (demo) return;
     try {
       const res = await api.audit({ limit: 100 });
-      if (res && Array.isArray(res.items) && res.items.length > 0) {
-        setData(res.items.map((raw: any) => {
-          let actionVal: AuditRow["action"] = "approved";
-          if (raw.action === "fix_rejected" || raw.action === "rejected" || String(raw.action).includes("reject")) {
-            actionVal = "rejected";
-          }
-          return {
-            id: raw.id,
-            timestamp: raw.created_at || raw.timestamp,
-            action: actionVal,
-            fix_id: raw.fix_id || "unknown_fix",
-            error_class: raw.error_class || "unknown_class",
-            reviewer: raw.reviewer || "system",
-            comment: raw.comment || undefined,
-            confidence: raw.confidence ? Math.round(raw.confidence <= 1.0 ? raw.confidence * 100 : raw.confidence) : 80,
-          };
-        }));
-      } else {
-        setData(seedAudit);
-      }
-    } catch (err: any) {
-      console.error("Failed to load audit logs:", err);
-      setData(seedAudit);
-    } finally {
-      setLoading(false);
+      setLoadError(null);
+      setData(Array.isArray(res?.items) ? res.items.map(mapAudit) : []);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to load audit logs");
     }
-  }, []);
+  }, [demo]);
 
   useEffect(() => {
-    loadAuditLogs();
+    void loadAuditLogs();
   }, [loadAuditLogs]);
 
   const rows = useMemo(() => data.filter(a =>
     (action === "all" || a.action === action) &&
-    (!reviewer || a.reviewer.toLowerCase().includes(reviewer.toLowerCase()))
+    (!reviewer || a.reviewer.toLowerCase().includes(reviewer.toLowerCase())),
   ), [data, action, reviewer]);
 
   const exportCsv = () => {
     const header = ["timestamp", "action", "fix_id", "error_class", "reviewer", "comment", "confidence"];
-    const csv = [header.join(","), ...rows.map(r => [
-      r.timestamp, r.action, r.fix_id, r.error_class, r.reviewer, `"${r.comment ?? ""}"`, r.confidence,
-    ].join(","))].join("\n");
+    const csv = [
+      header.join(","),
+      ...rows.map(r => [
+        csvCell(r.timestamp),
+        csvCell(r.action),
+        csvCell(r.fix_id),
+        csvCell(r.error_class),
+        csvCell(r.reviewer),
+        csvCell(r.comment),
+        csvCell(r.confidence),
+      ].join(",")),
+    ].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "dara-audit.csv"; a.click();
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "dara-audit.csv";
+    a.click();
     URL.revokeObjectURL(url);
     toast.success(`exported ${rows.length} rows`);
   };
@@ -73,12 +89,20 @@ export default function Audit() {
         title="audit log"
         crumbs={["audit"]}
         subtitle="Immutable record of every HITL decision. Each row corresponds to a POST /api/v1/fixes/{id}/{approve|reject} call."
+        onRefresh={loadAuditLogs}
       />
 
       <div className="p-6 space-y-4 animate-fade-in">
+        {loadError && !demo && (
+          <div className="border border-signal-err/50 bg-signal-err/10 text-signal-err px-4 py-2 font-mono text-xs flex items-center justify-between">
+            <span>// audit load error: {loadError}</span>
+            <button type="button" onClick={() => void loadAuditLogs()} className="underline">retry</button>
+          </div>
+        )}
+
         <div className="border border-border bg-surface-1">
           <PanelHeader title="filter & export" right={
-            <button onClick={exportCsv} className="flex items-center gap-2 px-3 py-1.5 border border-border hover:border-primary hover:text-primary font-mono text-[11px] uppercase tracking-wider transition-colors">
+            <button type="button" onClick={exportCsv} className="flex items-center gap-2 px-3 py-1.5 border border-border hover:border-primary hover:text-primary font-mono text-[11px] uppercase tracking-wider transition-colors">
               <Download className="w-3.5 h-3.5" /> export csv
             </button>
           } />
@@ -86,7 +110,7 @@ export default function Audit() {
             <label>
               <div className="label-mono mb-1">action</div>
               <select value={action} onChange={e => setAction(e.target.value)} className="w-full bg-surface-2 border border-border px-2.5 py-1.5 font-mono text-[12px] focus:outline-none focus:border-primary">
-                {["all", "approved", "rejected"].map(o => <option key={o}>{o}</option>)}
+                {["all", "approved", "rejected"].map(o => <option key={o} value={o}>{o}</option>)}
               </select>
             </label>
             <label>
@@ -109,17 +133,21 @@ export default function Audit() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(r => (
-                  <tr key={r.id} className="border-b border-border/50 hover:bg-surface-2 transition-colors">
-                    <td className="px-4 py-2 tabular-nums text-muted-foreground">{ts(r.timestamp)}</td>
-                    <td className="px-4 py-2"><StatusChip tone={statusTone(r.action)}>{r.action}</StatusChip></td>
-                    <td className="px-4 py-2 text-primary">{short(r.fix_id, 10)}</td>
-                    <td className="px-4 py-2 text-signal-info">{r.error_class}</td>
-                    <td className="px-4 py-2 text-foreground">{r.reviewer}</td>
-                    <td className="px-4 py-2 text-muted-foreground italic max-w-md truncate">{r.comment || <span className="not-italic text-muted-foreground/40">—</span>}</td>
-                    <td className="px-4 py-2 tabular-nums text-foreground">{r.confidence}%</td>
-                  </tr>
-                ))}
+                {rows.length === 0 ? (
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">// no audit events recorded yet</td></tr>
+                ) : (
+                  rows.map(r => (
+                    <tr key={r.id} className="border-b border-border/50 hover:bg-surface-2 transition-colors">
+                      <td className="px-4 py-2 tabular-nums text-muted-foreground">{ts(r.timestamp)}</td>
+                      <td className="px-4 py-2"><StatusChip tone={statusTone(r.action)}>{r.action}</StatusChip></td>
+                      <td className="px-4 py-2 text-primary">{short(r.fix_id, 10)}</td>
+                      <td className="px-4 py-2 text-signal-info">{r.error_class}</td>
+                      <td className="px-4 py-2 text-foreground">{r.reviewer}</td>
+                      <td className="px-4 py-2 text-muted-foreground italic max-w-md truncate">{r.comment || <span className="not-italic text-muted-foreground/40">—</span>}</td>
+                      <td className="px-4 py-2 tabular-nums text-foreground">{r.confidence}%</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

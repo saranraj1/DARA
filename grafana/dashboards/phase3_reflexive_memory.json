@@ -163,7 +163,7 @@
       "options": {"tooltip": {"mode": "multi"}, "legend": {"displayMode": "table", "placement": "bottom"}},
       "title": "Anomalies Detected over Time (by type)",
       "type": "timeseries",
-      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by(metric_name) (rate(dara_anomalies_detected_total[5m]))", "legendFormat": "{{metric_name}}", "refId": "A"}]
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by(alert_type) (rate(dara_anomalies_detected_total[5m]))", "legendFormat": "{{alert_type}}", "refId": "A"}]
     },
     {
       "collapsed": false,
@@ -182,7 +182,7 @@
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "orientation": "auto", "textMode": "auto", "colorMode": "background"},
       "title": "Total Training Triples Exported",
       "type": "stat",
-      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(dara_fine_tuning_triples_exported_total)", "legendFormat": "Triples", "refId": "A"}]
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(dara_fine_tuning_triples_total)", "legendFormat": "Triples", "refId": "A"}]
     },
     {
       "datasource": {"type": "prometheus", "uid": "prometheus"},
@@ -194,7 +194,7 @@
       "options": {"tooltip": {"mode": "multi"}, "legend": {"displayMode": "table", "placement": "bottom"}},
       "title": "Fine-Tuning Triples Exported Over Time",
       "type": "timeseries",
-      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(rate(dara_fine_tuning_triples_exported_total[1h]))", "legendFormat": "Triples/hr", "refId": "A"}]
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(rate(dara_fine_tuning_triples_total[1h]))", "legendFormat": "Triples/hr", "refId": "A"}]
     }
   ],
   "refresh": "30s",

@@ -44,22 +44,22 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
     Delete error_events (and cascade to pipeline_runs, fixes) older than cutoff.
     Returns the count of deleted errors.
     """
-    from sqlalchemy import delete, func, select, text
-    from storage.models import ErrorEvent, PipelineRun
+    from sqlalchemy import delete, func, select
+    from storage.models import Error, PipelineRun
 
     async with pg.session() as sess:
         # Count what we're about to delete
         count_result = await sess.execute(
-            select(func.count()).where(ErrorEvent.created_at < cutoff)
+            select(func.count()).where(Error.created_at < cutoff)
         )
         count = count_result.scalar() or 0
 
         if count == 0:
-            logger.info("Retention: no error_events older than %s", cutoff.date())
+            logger.info("Retention: no errors older than %s", cutoff.date())
             return 0
 
         logger.info(
-            "Retention: found %d error_events older than %s (%s cutoff)",
+            "Retention: found %d errors older than %s (%s cutoff)",
             count, cutoff.date(), "DRY RUN" if dry_run else "WILL DELETE",
         )
 
@@ -68,7 +68,7 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
 
         # Collect IDs to delete (for Qdrant cleanup)
         old_ids = (await sess.execute(
-            select(ErrorEvent.id).where(ErrorEvent.created_at < cutoff)
+            select(Error.id).where(Error.created_at < cutoff)
         )).scalars().all()
 
         # Delete pipeline_runs first (foreign key constraint)
@@ -77,11 +77,11 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
         )
         logger.info("Retention: deleted %d pipeline_runs", pr_del.rowcount)
 
-        # Delete errors (cascades to related tables)
+        # Delete errors (cascades to fixes and related tables)
         err_del = await sess.execute(
-            delete(ErrorEvent).where(ErrorEvent.id.in_(old_ids))
+            delete(Error).where(Error.id.in_(old_ids))
         )
-        logger.info("Retention: deleted %d error_events", err_del.rowcount)
+        logger.info("Retention: deleted %d errors", err_del.rowcount)
 
     return count
 
@@ -157,8 +157,9 @@ async def main(days: int, dry_run: bool) -> int:
     logger.info("=" * 60)
 
     try:
+        from config.settings import get_settings
         from storage.postgres import PostgresClient
-        pg = PostgresClient()
+        pg = PostgresClient(get_settings().postgres_url)
     except Exception as e:
         logger.error("Cannot connect to Postgres: %s", e)
         return 1

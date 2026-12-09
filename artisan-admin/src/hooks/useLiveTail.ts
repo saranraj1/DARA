@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api, isDemoMode } from "@/lib/api";
 
 interface Persisted {
   enabled: boolean;
@@ -7,15 +8,17 @@ interface Persisted {
 
 interface Options<T> {
   storageKey: string;
-  /** Initial seed rows. Newest first. */
+  /** Initial seed rows (used only in demo mode). Newest first. */
   seed: T[];
-  /** Generate the next synthetic row (called on each tick when live & not paused). */
+  /** Generate the next synthetic row (used only in demo mode). */
   generate: (existing: T[]) => T;
-  /** Fetch latest live rows from backend. If provided, overrides synthetic generation. */
+  /** Fetch latest live rows from backend. */
   fetchLatest?: () => Promise<T[]>;
   /** Stable id getter for highlight tracking. */
   getId: (row: T) => string;
-  /** ms between synthetic emits */
+  /** Optional SSE event types that trigger an immediate refresh. */
+  sseEventTypes?: string[];
+  /** ms between poll ticks */
   intervalMs?: number;
   /** how long a row stays "fresh" (highlighted) */
   freshMs?: number;
@@ -23,7 +26,7 @@ interface Options<T> {
   maxRows?: number;
   /** Externally-driven pause (e.g. detail panel open). Not persisted. */
   externallyPaused?: boolean;
-  /** Fired for every newly-arrived row (post-render schedule). Use for side-effects. */
+  /** Fired for every newly-arrived row. */
   onArrive?: (row: T) => void;
 }
 
@@ -31,14 +34,15 @@ export interface LiveTail<T> {
   rows: T[];
   freshIds: Set<string>;
   enabled: boolean;
-  paused: boolean;          // user-initiated
-  effectivePaused: boolean; // user OR external
+  paused: boolean;
+  effectivePaused: boolean;
   buffered: number;
-  /** Per-minute arrival counts over the last `rateWindowMins` minutes. Oldest → newest. */
+  error: string | null;
   rateSeries: number[];
   setEnabled: (v: boolean) => void;
   setPaused: (v: boolean) => void;
   flush: () => void;
+  refreshNow: () => Promise<void>;
 }
 
 const RATE_WINDOW_MINS = 6;
@@ -52,8 +56,13 @@ function load(key: string): Persisted {
     return { enabled: true, paused: false };
   }
 }
+
 function save(key: string, p: Persisted) {
-  try { localStorage.setItem(key, JSON.stringify(p)); } catch {}
+  try {
+    localStorage.setItem(key, JSON.stringify(p));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function useLiveTail<T>({
@@ -62,27 +71,27 @@ export function useLiveTail<T>({
   generate,
   fetchLatest,
   getId,
+  sseEventTypes,
   intervalMs = 4000,
   freshMs = 2500,
   maxRows = 500,
   externallyPaused = false,
   onArrive,
 }: Options<T>): LiveTail<T> {
+  const demo = isDemoMode();
   const persisted = load(storageKey);
   const [enabled, setEnabledRaw] = useState(persisted.enabled);
   const [paused, setPausedRaw] = useState(persisted.paused);
-  const [rows, setRows] = useState<T[]>(seed);
+  const [rows, setRows] = useState<T[]>(() => (demo ? seed : []));
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
 
-  // Buffer accumulates rows generated while paused so user can flush them.
   const bufferRef = useRef<T[]>([]);
   const [buffered, setBuffered] = useState(0);
 
-  // Per-minute rate tracking (timestamps of arrivals)
   const arrivalTsRef = useRef<number[]>([]);
   const [rateSeries, setRateSeries] = useState<number[]>(() => Array(RATE_WINDOW_MINS).fill(0));
 
-  // Latest callback ref — avoids re-creating the interval when caller passes a new fn.
   const onArriveRef = useRef(onArrive);
   useEffect(() => { onArriveRef.current = onArrive; }, [onArrive]);
   const generateRef = useRef(generate);
@@ -106,7 +115,6 @@ export function useLiveTail<T>({
     save(storageKey, { enabled, paused: v });
   }, [storageKey, enabled]);
 
-  // Recompute the rate series every ~10s from the timestamp ring.
   useEffect(() => {
     const recompute = () => {
       const now = Date.now();
@@ -125,35 +133,38 @@ export function useLiveTail<T>({
     return () => clearInterval(t);
   }, []);
 
-  // Generate new rows or fetch latest rows on tick.
-  useEffect(() => {
-    if (!enabled) return;
+  const refreshNow = useCallback(async () => {
+    if (fetchLatestRef.current && !demo) {
+      try {
+        const fetched = await fetchLatestRef.current();
+        setError(null);
+        setRows(current => {
+          if (current.length === 0) {
+            return fetched.slice(0, maxRows);
+          }
+          const allExisting = [...bufferRef.current, ...current];
+          const knownIds = new Set(allExisting.map(getIdRef.current));
+          const fetchedById = new Map(fetched.map(r => [getIdRef.current(r), r]));
 
-    const tick = async () => {
-      if (fetchLatestRef.current) {
-        try {
-          const fetched = await fetchLatestRef.current();
-          if (!fetched || fetched.length === 0) return;
+          const newRows = fetched.filter(row => !knownIds.has(getIdRef.current(row)));
+          newRows.forEach(row => {
+            arrivalTsRef.current.push(Date.now());
+            try {
+              onArriveRef.current?.(row);
+            } catch {
+              // ignore callback sound errors
+            }
+          });
 
-          setRows(current => {
-            const allExisting = [...bufferRef.current, ...current];
-            const knownIds = new Set(allExisting.map(getIdRef.current));
-
-            // Filter to only new rows
-            const newRows = fetched.filter(row => !knownIds.has(getIdRef.current(row)));
-            if (newRows.length === 0) return current;
-
-            newRows.forEach(row => {
-              arrivalTsRef.current.push(Date.now());
-              try { onArriveRef.current?.(row); } catch {}
-            });
-
-            if (effectivePausedRef.current) {
+          if (effectivePausedRef.current) {
+            if (newRows.length > 0) {
               bufferRef.current = [...newRows, ...bufferRef.current];
               setBuffered(bufferRef.current.length);
-              return current;
             }
+            return current.map(r => fetchedById.get(getIdRef.current(r)) ?? r);
+          }
 
+          if (newRows.length > 0) {
             const newIds = newRows.map(getIdRef.current);
             setFreshIds(prev => {
               const n = new Set(prev);
@@ -167,53 +178,75 @@ export function useLiveTail<T>({
                 return n;
               });
             }, freshMs);
-
-            const merged = [...newRows, ...current];
-            return merged.length > maxRows ? merged.slice(0, maxRows) : merged;
-          });
-        } catch (error) {
-          console.error("useLiveTail fetchLatest failed:", error);
-        }
-      } else {
-        setRows(current => {
-          const visible = [...bufferRef.current, ...current];
-          const next = generateRef.current(visible);
-          // Track arrival regardless of pause state — rate reflects backend volume.
-          arrivalTsRef.current.push(Date.now());
-          // Side-effect (beep, etc.) for every new row.
-          try { onArriveRef.current?.(next); } catch { /* ignore */ }
-
-          if (effectivePausedRef.current) {
-            bufferRef.current = [next, ...bufferRef.current];
-            setBuffered(bufferRef.current.length);
-            return current; // unchanged on screen
           }
-          const id = getIdRef.current(next);
-          setFreshIds(prev => {
-            const n = new Set(prev);
-            n.add(id);
-            return n;
-          });
-          window.setTimeout(() => {
-            setFreshIds(prev => {
-              if (!prev.has(id)) return prev;
-              const n = new Set(prev);
-              n.delete(id);
-              return n;
-            });
-          }, freshMs);
-          const merged = [next, ...current];
+
+          const updatedExisting = current.map(r => fetchedById.get(getIdRef.current(r)) ?? r);
+          const merged = [...newRows, ...updatedExisting];
           return merged.length > maxRows ? merged.slice(0, maxRows) : merged;
         });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to sync live stream";
+        setError(msg);
       }
-    };
-
-    if (fetchLatestRef.current) {
-      tick();
+      return;
     }
-    const t = setInterval(tick, intervalMs);
+
+    if (demo) {
+      setRows(current => {
+        const visible = [...bufferRef.current, ...current];
+        const next = generateRef.current(visible);
+        arrivalTsRef.current.push(Date.now());
+        try {
+          onArriveRef.current?.(next);
+        } catch {
+          // ignore sound callback errors
+        }
+
+        if (effectivePausedRef.current) {
+          bufferRef.current = [next, ...bufferRef.current];
+          setBuffered(bufferRef.current.length);
+          return current;
+        }
+        const id = getIdRef.current(next);
+        setFreshIds(prev => {
+          const n = new Set(prev);
+          n.add(id);
+          return n;
+        });
+        window.setTimeout(() => {
+          setFreshIds(prev => {
+            if (!prev.has(id)) return prev;
+            const n = new Set(prev);
+            n.delete(id);
+            return n;
+          });
+        }, freshMs);
+        const merged = [next, ...current];
+        return merged.length > maxRows ? merged.slice(0, maxRows) : merged;
+      });
+    }
+  }, [demo, freshMs, maxRows]);
+
+  useEffect(() => {
+    void refreshNow();
+    if (!enabled) return;
+    const t = setInterval(() => {
+      void refreshNow();
+    }, intervalMs);
     return () => clearInterval(t);
-  }, [enabled, intervalMs, freshMs, maxRows]);
+  }, [enabled, intervalMs, refreshNow]);
+
+  useEffect(() => {
+    if (!enabled || demo || !sseEventTypes || sseEventTypes.length === 0) return;
+    const allowed = new Set(sseEventTypes);
+    const unsub = api.subscribeEvents((ev) => {
+      const evName = String(ev.type || ev.event || "");
+      if (allowed.has(evName) || allowed.has("*")) {
+        void refreshNow();
+      }
+    });
+    return unsub;
+  }, [enabled, demo, sseEventTypes, refreshNow]);
 
   const flush = useCallback(() => {
     if (bufferRef.current.length === 0) return;
@@ -241,6 +274,6 @@ export function useLiveTail<T>({
 
   return {
     rows, freshIds, enabled, paused, effectivePaused, buffered,
-    rateSeries, setEnabled, setPaused, flush,
+    error, rateSeries, setEnabled, setPaused, flush, refreshNow,
   };
 }

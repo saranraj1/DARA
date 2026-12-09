@@ -10,6 +10,7 @@ import Patterns from "./pages/Patterns";
 import Strategy from "./pages/Strategy";
 import Topology from "./pages/Topology";
 import Audit from "./pages/Audit";
+import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -26,6 +27,7 @@ const App = () => (
       />
       <BrowserRouter>
         <Routes>
+          <Route path="/login" element={<Login />} />
           <Route element={<AppLayout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/errors" element={<Errors />} />

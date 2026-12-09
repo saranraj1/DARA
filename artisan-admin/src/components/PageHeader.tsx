@@ -1,25 +1,35 @@
 import { useEffect, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { tsShort } from "@/lib/format";
+import { isDemoMode } from "@/lib/api";
 
 interface Props {
   title: string;
   subtitle?: string;
   crumbs?: string[];
+  onRefresh?: () => void | Promise<void>;
 }
 
-export function PageHeader({ title, subtitle, crumbs = [] }: Props) {
+export function PageHeader({ title, subtitle, crumbs = [], onRefresh }: Props) {
   const [updated, setUpdated] = useState(new Date());
   const [spinning, setSpinning] = useState(false);
+  const demo = isDemoMode();
 
   useEffect(() => {
     const t = setInterval(() => setUpdated(new Date()), 30000);
     return () => clearInterval(t);
   }, []);
 
-  const refresh = () => {
+  const refresh = async () => {
     setSpinning(true);
-    setTimeout(() => { setUpdated(new Date()); setSpinning(false); }, 450);
+    try {
+      await onRefresh?.();
+    } finally {
+      setTimeout(() => {
+        setUpdated(new Date());
+        setSpinning(false);
+      }, 300);
+    }
   };
 
   return (
@@ -49,7 +59,8 @@ export function PageHeader({ title, subtitle, crumbs = [] }: Props) {
             <div className="text-[11px] font-mono text-foreground tabular-nums">{tsShort(updated.toISOString())}Z</div>
           </div>
           <button
-            onClick={refresh}
+            type="button"
+            onClick={() => void refresh()}
             className="group flex items-center gap-2 px-3 py-2 border border-border bg-surface-2 hover:border-primary hover:text-primary transition-colors font-mono text-[11px] uppercase tracking-wider"
           >
             <RotateCw className={`w-3.5 h-3.5 ${spinning ? "animate-spin" : ""}`} />
@@ -61,12 +72,11 @@ export function PageHeader({ title, subtitle, crumbs = [] }: Props) {
       {/* live status strip */}
       <div className="flex items-center gap-6 px-6 py-1.5 border-t border-border bg-background text-[10px] font-mono text-muted-foreground tabular-nums">
         <span className="flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 bg-signal-ok rounded-full" />
-          api: <span className="text-signal-ok">connected</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${demo ? "bg-signal-warn" : "bg-signal-ok"}`} />
+          mode: <span className={demo ? "text-signal-warn" : "text-signal-ok"}>{demo ? "demo" : "live"}</span>
         </span>
-        <span>auth: <span className="text-foreground">x-admin-token</span></span>
-        <span>polling: <span className="text-foreground">30s</span></span>
-        <span>region: <span className="text-foreground">us-east-1</span></span>
+        <span>auth: <span className="text-foreground">{demo ? "demo-bypass" : "jwt-bearer"}</span></span>
+        <span>stream: <span className="text-foreground">{demo ? "synthetic" : "sse + rest"}</span></span>
         <span className="ml-auto text-muted-foreground/70">[?] help · [/] search · [g] navigate</span>
       </div>
     </div>

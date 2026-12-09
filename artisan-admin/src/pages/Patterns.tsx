@@ -4,47 +4,73 @@ import { PanelHeader } from "@/components/PanelHeader";
 import { StatusChip, statusTone } from "@/components/StatusChip";
 import { patterns as seedPatterns, type PatternRow } from "@/lib/mock";
 import { rel } from "@/lib/format";
-import { Pencil } from "lucide-react";
-import { api } from "@/lib/api";
+import { Sparkles } from "lucide-react";
+import { api, isDemoMode, type AdminPatternItem } from "@/lib/api";
 import { toast } from "sonner";
 
+function mapPattern(raw: AdminPatternItem): PatternRow {
+  const sr = raw.success_rate ?? 0;
+  return {
+    id: raw.id,
+    name: `${raw.error_class} Matcher (${raw.language || "Python"})`,
+    error_class: raw.error_class,
+    description: `Auto-generated template matching similar ${raw.error_class} errors.`,
+    match_count: raw.times_used ?? 0,
+    success_rate: sr <= 1.0 ? Math.round(sr * 100) : Math.round(sr),
+    threshold: 75,
+    last_matched: raw.last_used_at || new Date().toISOString(),
+    status: "active",
+  };
+}
+
 export default function Patterns() {
-  const [data, setData] = useState<PatternRow[]>(seedPatterns);
-  const [loading, setLoading] = useState(false);
+  const demo = isDemoMode();
+  const [data, setData] = useState<PatternRow[]>(() => (demo ? seedPatterns : []));
+  const [candidates, setCandidates] = useState(0);
+  const [promoting, setPromoting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadPatterns = useCallback(async () => {
-    setLoading(true);
+    if (demo) return;
     try {
-      const res = await api.patterns();
-      if (res && Array.isArray(res.items) && res.items.length > 0) {
-        setData(res.items.map((raw: any) => ({
-          id: raw.id,
-          name: `${raw.error_class} Matcher (${raw.language || "Python"})`,
-          error_class: raw.error_class,
-          description: `Auto-generated template matching similar ${raw.error_class} errors.`,
-          match_count: raw.times_used || 0,
-          success_rate: raw.success_rate
-            ? (raw.success_rate <= 1.0 ? Math.round(raw.success_rate * 100) : Math.round(raw.success_rate))
-            : 100,
-          threshold: 75,
-          last_matched: raw.last_used_at || new Date().toISOString(),
-          status: "active",
-        })));
+      const [res, statsRes] = await Promise.all([
+        api.patterns(),
+        api.patternStats().catch(() => null),
+      ]);
+      setLoadError(null);
+      if (res && Array.isArray(res.items)) {
+        setData(res.items.map(mapPattern));
       } else {
-        setData(seedPatterns);
+        setData([]);
       }
-    } catch (err: any) {
-      console.error(err);
-      // Fallback is silent or subtle warning
-      setData(seedPatterns);
-    } finally {
-      setLoading(false);
+      if (statsRes) {
+        setCandidates(statsRes.promotion_candidates ?? 0);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to fetch pattern library");
     }
-  }, []);
+  }, [demo]);
 
   useEffect(() => {
-    loadPatterns();
+    void loadPatterns();
   }, [loadPatterns]);
+
+  const handleAutoPromote = async () => {
+    if (demo) {
+      toast.info("Demo mode: auto-promote simulated locally");
+      return;
+    }
+    setPromoting(true);
+    try {
+      const res = await api.patternsPromote(false);
+      toast.success(`Promoted ${res.promoted_count} eligible pattern(s)`);
+      await loadPatterns();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Auto-promote failed");
+    } finally {
+      setPromoting(false);
+    }
+  };
 
   return (
     <div>
@@ -52,9 +78,35 @@ export default function Patterns() {
         title="pattern library"
         crumbs={["patterns"]}
         subtitle="Recurring error signatures DARA has learned from accepted fixes. Each pattern represents a solved class of problems."
+        onRefresh={loadPatterns}
       />
 
-      <div className="p-6 animate-fade-in">
+      <div className="p-6 space-y-4 animate-fade-in">
+        {loadError && !demo && (
+          <div className="border border-signal-err/50 bg-signal-err/10 text-signal-err px-4 py-2 font-mono text-xs flex items-center justify-between">
+            <span>// pattern load error: {loadError}</span>
+            <button type="button" onClick={() => void loadPatterns()} className="underline">retry</button>
+          </div>
+        )}
+
+        <div className="border border-border bg-surface-1">
+          <PanelHeader
+            title="promotion gate"
+            subtitle={`${candidates} inactive candidate(s) ready (≥3 uses & ≥75% success)`}
+            right={
+              <button
+                type="button"
+                disabled={promoting || (!demo && candidates === 0)}
+                onClick={() => void handleAutoPromote()}
+                className="flex items-center gap-1.5 px-3 py-1.5 border border-primary/50 text-primary hover:bg-primary/10 font-mono text-[11px] uppercase tracking-wider disabled:opacity-40"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {promoting ? "promoting..." : `auto-promote (${candidates})`}
+              </button>
+            }
+          />
+        </div>
+
         {data.length === 0 ? (
           <div className="border border-dashed border-border bg-surface-1 p-12 text-center">
             <div className="label-mono mb-2">// empty state</div>
@@ -95,10 +147,6 @@ export default function Patterns() {
                     <dd className="text-foreground">{rel(p.last_matched)}</dd>
                   </div>
                 </dl>
-
-                <button className="absolute bottom-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 text-[10px] uppercase tracking-wider text-primary hover:underline">
-                  <Pencil className="w-3 h-3" /> edit
-                </button>
               </article>
             ))}
           </div>

@@ -1,24 +1,35 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { api, getAuthSession, isDemoMode } from "@/lib/api";
 
 const nav = [
-  { to: "/", label: "dashboard",   key: "01", short: "DSH" },
+  { to: "/", label: "dashboard", key: "01", short: "DSH" },
   { to: "/errors", label: "errors", key: "02", short: "ERR" },
   { to: "/fixes", label: "fixes / hitl", key: "03", short: "FIX" },
   { to: "/patterns", label: "patterns", key: "04", short: "PAT" },
-  { to: "/strategy", label: "strategy", key: "05", short: "STR" },
+  { to: "/strategy", label: "strategy & policies", key: "05", short: "STR" },
   { to: "/topology", label: "topology", key: "06", short: "TOP" },
   { to: "/audit", label: "audit log", key: "07", short: "AUD" },
 ];
 
 export function Sidebar() {
   const [time, setTime] = useState(new Date());
+  const navigate = useNavigate();
+  const loc = useLocation();
+  const demo = isDemoMode();
+  const { user } = getAuthSession();
+
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  const loc = useLocation();
+
+  const handleLogout = async () => {
+    await api.logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <aside className="w-[240px] shrink-0 border-r border-border bg-sidebar flex flex-col h-screen sticky top-0">
@@ -50,12 +61,12 @@ export function Sidebar() {
             return (
               <li key={n.to}>
                 <NavLink
-                  to={n.to}
+                  to={demo ? `${n.to}?demo=true` : n.to}
                   className={cn(
                     "group flex items-center gap-3 px-2 py-1.5 font-mono text-[12px] border-l-2 transition-colors",
                     active
                       ? "border-primary bg-sidebar-accent text-primary"
-                      : "border-transparent text-sidebar-foreground hover:border-border hover:bg-sidebar-accent/50 hover:text-foreground"
+                      : "border-transparent text-sidebar-foreground hover:border-border hover:bg-sidebar-accent/50 hover:text-foreground",
                   )}
                 >
                   <span className={cn("text-[10px] tabular-nums w-5", active ? "text-primary" : "text-muted-foreground")}>
@@ -75,11 +86,30 @@ export function Sidebar() {
 
       {/* footer */}
       <div className="border-t border-sidebar-border p-3 space-y-2">
-        <a href="#" className="block text-[10px] font-mono text-muted-foreground hover:text-primary transition-colors">
-          → swagger / openapi.json
+        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+          <span className="truncate">{demo ? "demo@preview" : `${user?.username || "operator"}@${user?.org_id || "default"}`}</span>
+          {!demo && (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1 text-muted-foreground hover:text-signal-err transition-colors"
+              title="Sign out"
+            >
+              <LogOut className="w-3 h-3" />
+              <span>exit</span>
+            </button>
+          )}
+        </div>
+        <a
+          href="/docs"
+          target="_blank"
+          rel="noreferrer"
+          className="block text-[10px] font-mono text-muted-foreground hover:text-primary transition-colors"
+        >
+          → swagger / docs
         </a>
         <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground tabular-nums">
-          <span>uptime 14d 06h</span>
+          <span>{demo ? "demo mode" : "authenticated"}</span>
           <span>{time.toISOString().slice(11, 19)}Z</span>
         </div>
       </div>
