@@ -45,7 +45,7 @@ class ErrorClassifier:
     Priority (P0=critical → P3=low) determines response urgency.
     """
 
-    def __init__(self, llm_router: "LLMRouter | None" = None) -> None:
+    def __init__(self, llm_router: LLMRouter | None = None) -> None:
         self._llm = llm_router
 
     async def classify(self, error: dict) -> dict:

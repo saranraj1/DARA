@@ -22,9 +22,9 @@ import csv
 import json
 import logging
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +41,11 @@ class BenchmarkCase:
     expected_strategy: str
     expected_root_cause_substr: str
     ground_truth_fix_description: str
-    failure_mode_tag: Optional[str] = None
+    failure_mode_tag: str | None = None
     is_security_vulnerable: bool = False
     is_critical_blast_radius: bool = False
     expected_escalation: bool = False
-    expected_escalation_trigger: Optional[str] = None
+    expected_escalation_trigger: str | None = None
 
 
 @dataclass
@@ -56,7 +56,7 @@ class BenchmarkResult:
     stage_reached: str
     confidence: float
     strategy: str
-    escalation_trigger: Optional[str]
+    escalation_trigger: str | None
     sandbox_passed: bool
     sandbox_iterations: int
     security_passed: bool
@@ -233,7 +233,7 @@ class BenchmarkHarness:
                 # Mock get_error to return our benchmark error
                 error_mock = MagicMock(**error_dict)
                 orchestrator._pg.get_error.return_value = error_mock
-                
+
                 pipeline_res = await orchestrator.run(error_dict["id"])
                 duration_ms = int((time.perf_counter() - t0) * 1000)
 
@@ -380,7 +380,7 @@ class BenchmarkHarness:
 
     async def run_suite(
         self,
-        cases: Optional[list[BenchmarkCase]] = None,
+        cases: list[BenchmarkCase] | None = None,
         orchestrator=None,
     ) -> list[BenchmarkResult]:
         """

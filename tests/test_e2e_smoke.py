@@ -22,11 +22,9 @@ Run with:
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -99,15 +97,15 @@ def _make_orch():
     redis.set_pipeline_state = AsyncMock()
 
     with (
-        patch("agents.orchestrator.ContextBuilder") as MockBuilder,
+        patch("agents.orchestrator.ContextBuilder"),
         patch("agents.orchestrator.ContextRetriever"),
         patch("agents.orchestrator.get_qdrant"),
-        patch("agents.orchestrator.SlackNotifier") as MockSlack,
-        patch("agents.orchestrator.GitHubPRCreator") as MockGH,
+        patch("agents.orchestrator.SlackNotifier"),
+        patch("agents.orchestrator.GitHubPRCreator"),
         patch("agents.orchestrator.DebuggerAgent"),
         patch("agents.orchestrator.FixerAgent"),
         patch("agents.orchestrator.ReviewerAgent"),
-        patch("agents.orchestrator.PatternMemory") as MockMemory,
+        patch("agents.orchestrator.PatternMemory"),
         patch("agents.orchestrator.ValidationEngine"),
     ):
         orch = Orchestrator(postgres=pg, redis=redis, llm_router=llm, repo_path=".")
@@ -181,6 +179,14 @@ class TestHappyPath:
     @pytest.mark.asyncio
     async def test_auto_approve_creates_pr_with_auto_prefix(self):
         orch = _make_orch()
+        orch._pg.get_repo_policy = AsyncMock(return_value={
+            "service_name": "orders-svc",
+            "repo_full_name": "acme-corp/orders-svc",
+            "default_branch": "main",
+            "repair_mode": "auto_merge",
+            "auto_merge_min_confidence": 0.85,
+            "require_repro_test": False,
+        })
         orch._debugger.analyze = AsyncMock(return_value=_root_cause(0.92))
         fix = _fix(0.92, "low")
         orch._fixer.generate = AsyncMock(return_value=fix)
@@ -189,19 +195,34 @@ class TestHappyPath:
 
         result = await orch.run("00000000-0000-0000-0000-000000000001")
 
-        # Auto-approved → record_success called
+        # Auto-approved under policy → record_success called
         orch._memory.record_success.assert_called_once()
 
-        # At least one PR must be flagged [AUTO-APPROVED]
-        # (Stage 10b creates AUTO-APPROVED PR; Stage 12 may also create one)
         all_calls = orch._github.create_pr.call_args_list
-        assert len(all_calls) >= 1
+        assert len(all_calls) == 1
         auto_calls = [
             c for c in all_calls
             if "[AUTO-APPROVED]" in (c[1].get("fix_explanation") or "")
         ]
         assert len(auto_calls) == 1, "Expected exactly 1 [AUTO-APPROVED] PR"
+        assert all_calls[0][1].get("draft") is False
         assert result.pr_url == "https://github.com/org/repo/pull/1"
+
+    @pytest.mark.asyncio
+    async def test_default_policy_creates_draft_pr_without_auto_merge(self):
+        orch = _make_orch()
+        orch._pg.get_repo_policy = AsyncMock(return_value=None)
+        orch._debugger.analyze = AsyncMock(return_value=_root_cause(0.95))
+        orch._fixer.generate = AsyncMock(return_value=_fix(0.95, "low"))
+        orch._validator.validate = AsyncMock(return_value=_validation(True))
+        orch._reviewer.review = AsyncMock(return_value=_review("approve"))
+
+        result = await orch.run("00000000-0000-0000-0000-000000000001")
+
+        assert result.status == "fixed"
+        orch._github.create_pr.assert_called_once()
+        assert orch._github.create_pr.call_args[1].get("draft") is True
+        orch._memory.record_success.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_slack_notification_sent(self):
@@ -312,7 +333,7 @@ class TestValidationGate:
 
         # Even with confidence=0.99 + reviewer=approve, validation failure blocks auto-approve
         orch._memory.record_success.reset_mock()
-        result = await orch.run("00000000-0000-0000-0000-000000000001")
+        await orch.run("00000000-0000-0000-0000-000000000001")
         orch._memory.record_success.assert_not_called()
 
 
@@ -395,7 +416,7 @@ class TestStrategyRouterSmoke:
             assert len(prompt) > 100
 
     def test_unknown_class_falls_back_to_logic_error(self):
-        from agents.strategies.router import StrategyRouter, LogicErrorStrategy
+        from agents.strategies.router import LogicErrorStrategy, StrategyRouter
         strategy = StrategyRouter.get_strategy("totally_unknown_error")
         assert isinstance(strategy, LogicErrorStrategy)
 

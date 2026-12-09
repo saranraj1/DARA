@@ -42,7 +42,6 @@ class SlackNotifier:
 
         emoji = {"approve": ":white_check_mark:", "approve_with_comments": ":warning:",
                  "reject": ":x:"}.get(recommendation, ":question:")
-        color = {"approve": "#36a64f", "approve_with_comments": "#daa038", "reject": "#cc3232"}.get(recommendation, "#cccccc")
         files_text = "\n".join(f"- `{f}`" for f in files_changed[:5]) or "No files"
 
         blocks = [
@@ -109,7 +108,7 @@ class SlackNotifier:
     async def send_simple(self, text: str, channel: str | None = None) -> bool:
         """Send a plain-text message to Slack. Used for HITL confirmations."""
         if not self._client:
-            import logging as _l; _l.getLogger(__name__).info("Slack send_simple (no client): %s", text[:100])
+            logger.info("Slack send_simple (no client): %s", text[:100])
             return False
         ch = channel or self._channel
         if not ch:
@@ -118,5 +117,5 @@ class SlackNotifier:
             await self._client.chat_postMessage(channel=ch, text=text)
             return True
         except Exception as e:
-            import logging as _l; _l.getLogger(__name__).error("Slack send_simple failed: %s", e)
+            logger.error("Slack send_simple failed: %s", e)
             return False

@@ -13,8 +13,10 @@ import sys
 
 sys.path.insert(0, ".")
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 # ── OTel Span Parser Tests ─────────────────────────────────────
 
@@ -133,12 +135,12 @@ class TestOtelParser:
         assert spans[0].status_code == "ERROR"
         assert spans[0].status_message == "timeout"
 
-    def test_unknown_payload_returns_error(self):
+    @pytest.mark.asyncio
+    async def test_unknown_payload_returns_error(self):
         from ingestion.otel_receiver import SpanIngester
         ingester = SpanIngester(postgres=MagicMock())
         # Neither resourceSpans nor spans key
-        import asyncio
-        result = asyncio.get_event_loop().run_until_complete(ingester.ingest({"data": "unknown"}))
+        result = await ingester.ingest({"data": "unknown"})
         assert result["ingested"] == 0
         assert "Unknown payload format" in result["errors"]
 
@@ -152,8 +154,8 @@ class TestTopologyExtraction:
 
     def test_cross_service_edges_detected(self):
         from ingestion.otel_receiver import NormalisedSpan
-        ingester = self._ingester()
-        now = datetime.now(timezone.utc)
+        self._ingester()
+        now = datetime.now(UTC)
 
         # api-service calls payment-service
         spans = [
@@ -188,8 +190,8 @@ class TestTopologyExtraction:
 
     def test_same_service_spans_not_added_as_edges(self):
         from ingestion.otel_receiver import NormalisedSpan
-        ingester = self._ingester()
-        now = datetime.now(timezone.utc)
+        self._ingester()
+        now = datetime.now(UTC)
 
         # Both spans belong to the same service — no cross-service edge
         spans = [

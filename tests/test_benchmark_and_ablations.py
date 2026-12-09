@@ -1,14 +1,13 @@
 """
 Tests for Benchmark Harness, TestRunner Patch Application, and Ablation Toggles
 """
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from config.settings import get_settings
 from evaluation.benchmark_harness import (
     BENCHMARK_CASES,
-    BenchmarkCase,
     BenchmarkHarness,
     BenchmarkResult,
 )
@@ -21,7 +20,7 @@ class TestBenchmarkHarness:
         harness = BenchmarkHarness()
         results = await harness.run_suite()
         assert len(results) == len(BENCHMARK_CASES)
-        
+
         metrics = harness.compute_summary_metrics(results)
         assert metrics["total_cases"] == len(BENCHMARK_CASES)
         assert "resolved_rate" in metrics

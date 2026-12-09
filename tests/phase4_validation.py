@@ -1,10 +1,11 @@
 import sys
+
 sys.path.insert(0, '.')
 
 passed = 0
 failed = 0
 
-def ok(msg): 
+def ok(msg):
     global passed
     print("PASS:", msg)
     passed += 1
@@ -16,6 +17,7 @@ def fail(msg):
 
 # Test 1: AuditLog model has resource_id not fix_id
 from storage.models import AuditLog
+
 col_names = [c.name for c in AuditLog.__table__.columns]
 if 'resource_id' in col_names and 'fix_id' not in col_names:
     ok("AuditLog.resource_id exists, fix_id correctly absent")
@@ -23,7 +25,8 @@ else:
     fail(f"AuditLog columns wrong: {col_names}")
 
 # Test 2: JWT encode/decode round-trip
-from api.routers.auth import _make_token, _decode_token
+from api.routers.auth import _decode_token, _make_token
+
 td = _make_token('dara', org_id='acme', role='admin')
 p = _decode_token(td['access_token'])
 if p['sub'] == 'dara' and p['org'] == 'acme' and p['role'] == 'admin':
@@ -33,6 +36,7 @@ else:
 
 # Test 3: middleware _validate_jwt
 from api.middleware.auth import _validate_jwt
+
 p2 = _validate_jwt(td['access_token'])
 if p2['sub'] == 'dara':
     ok(f"middleware _validate_jwt decoded sub={p2['sub']}")
@@ -40,14 +44,17 @@ else:
     fail("middleware _validate_jwt failed")
 
 # Test 4: expired token raises 401
+from datetime import UTC, datetime, timedelta
+
 import jwt as pyjwt
-from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException
+
 from config.settings import get_settings
+
 s = get_settings()
 exp_token = pyjwt.encode(
     {'sub': 'dara', 'org': 'x', 'role': 'admin',
-     'exp': datetime.now(timezone.utc) - timedelta(hours=1)},
+     'exp': datetime.now(UTC) - timedelta(hours=1)},
     s.jwt_secret, algorithm='HS256'
 )
 try:
@@ -68,7 +75,9 @@ else:
 # Test 6: login endpoint via TestClient
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
 from api.routers.auth import router as auth_router
+
 app = FastAPI()
 app.include_router(auth_router)
 with TestClient(app) as c:
@@ -98,8 +107,10 @@ with TestClient(app) as c:
             fail(f"/auth/me returned {r3.status_code}")
 
 # Test 7: _get_org_id helper
-from api.routers.admin import _get_org_id
 from fastapi import Request as FRequest
+
+from api.routers.admin import _get_org_id
+
 app2 = FastAPI()
 
 @app2.get('/test-org')

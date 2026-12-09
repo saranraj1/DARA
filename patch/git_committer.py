@@ -13,7 +13,6 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from patch.workspace_manager import safe_join
 
@@ -23,10 +22,10 @@ logger = logging.getLogger(__name__)
 @dataclass
 class CommitResult:
     success: bool
-    branch: Optional[str]
-    commit_sha: Optional[str]
+    branch: str | None
+    commit_sha: str | None
     pushed: bool
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class GitCommitter:

@@ -23,7 +23,7 @@ import logging
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +275,7 @@ class StrategyEvaluator:
         try:
             async with pg.session() as sess:
                 from sqlalchemy import update
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 # Promote winner
                 await sess.execute(
                     update(StrategyVariant)
@@ -364,20 +364,6 @@ class StrategyEvaluator:
         Uses a lightweight mock when the real Reviewer is unavailable.
         """
         try:
-            from context.builder import ContextBundle
-
-            # Build minimal bundle from case snapshot
-            bundle = ContextBundle(
-                error_id=str(case.get("error_id", "")),
-                erroring_file=case.get("file_path"),
-                erroring_function=case.get("function_name"),
-                erroring_code=case.get("erroring_code", ""),
-                related_functions=[],
-                recent_commits=[],
-                similar_past_bugs=[],
-                blame_info=None,
-            )
-
             # Produce LLM output using variant's prompt_template
             prompt = variant.get("prompt_template", "")
             if not prompt:
@@ -496,7 +482,7 @@ class StrategyEvaluator:
         d = loser.rejected
 
         try:
-            from scipy.stats import chi2_contingency, fisher_exact
+            from scipy.stats import fisher_exact
             table = [[a, b], [c, d]]
             # One-tailed: winner has greater success rate than loser
             _, p_value = fisher_exact(table, alternative="greater")

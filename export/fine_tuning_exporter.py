@@ -42,7 +42,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ class FineTuningExporter:
         If dry_run=True: returns count without writing to MinIO or Postgres.
         """
         run_id = str(uuid.uuid4())
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now(UTC)
         logger.info(
             "FineTuningExporter: starting export run_id=%s dry_run=%s",
             run_id[:8], dry_run,
@@ -145,14 +145,14 @@ class FineTuningExporter:
                 minio_path=None,
                 status="dry_run",
                 started_at=started_at,
-                completed_at=datetime.now(timezone.utc),
+                completed_at=datetime.now(UTC),
             )
 
         if not triples:
             result = ExportResult(
                 run_id=run_id, triple_count=0, skipped_count=skipped,
                 minio_path=None, status="completed", started_at=started_at,
-                completed_at=datetime.now(timezone.utc),
+                completed_at=datetime.now(UTC),
             )
             await self._record_export_complete(run_id, result)
             return result
@@ -176,7 +176,7 @@ class FineTuningExporter:
             status=status,
             error_message=error_msg,
             started_at=started_at,
-            completed_at=datetime.now(timezone.utc),
+            completed_at=datetime.now(UTC),
         )
         await self._record_export_complete(run_id, result)
         return result
@@ -348,7 +348,7 @@ class FineTuningExporter:
         secure = raw_endpoint.startswith("https://")
         endpoint = raw_endpoint.replace("https://", "").replace("http://", "").rstrip("/")
 
-        date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+        date_str = datetime.now(UTC).strftime("%Y%m%d")
         filename = f"dara_triples_{date_str}_{run_id[:8]}.jsonl"
 
         # Build JSONL content
@@ -360,7 +360,6 @@ class FineTuningExporter:
             import io
 
             from minio import Minio
-            from minio.error import S3Error
 
             client = Minio(endpoint, access_key=access_key, secret_key=secret_key, secure=secure)
 

@@ -64,6 +64,7 @@ class FixerAgent:
                          bundle: ContextBundle, error: dict,
                          strategy=None) -> PatchFile | None:
         import asyncio
+
         from patch.workspace_manager import safe_join
 
         original = ""
@@ -121,7 +122,7 @@ class FixerAgent:
         if not diff:
             logger.info("FixerAgent: no diff for %s (already correct?)", file_path)
             return None
-        changed = sum(1 for l in diff if l.startswith(("+","-")) and not l.startswith(("+++","---")))
+        changed = sum(1 for ln in diff if ln.startswith(("+","-")) and not ln.startswith(("+++","---")))
         return PatchFile(
             file_path=file_path,
             unified_diff="\n".join(diff),

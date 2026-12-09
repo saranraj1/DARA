@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 class ErrorNormalizer:
@@ -31,7 +31,7 @@ class ErrorNormalizer:
         source: 'github_actions' | 'opentelemetry' | 'direct'
         """
         error_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         error_class = self._extract_error_class(raw)
         message = self._extract_message(raw)

@@ -20,8 +20,7 @@ from fastapi.testclient import TestClient
 from api.models.agent_schemas import Fix, PatchFile
 from context.ast_chunker import ASTChunker
 from feedback.pr_feedback_processor import PRFeedbackProcessor, _extract_fix_id
-from graph.blast_radius import BlastRadiusAnalyzer, BlastRadiusReport
-
+from graph.blast_radius import BlastRadiusAnalyzer
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixtures
@@ -203,6 +202,7 @@ class TestGitHubWebhookEndpoint:
 
     def _make_client(self):
         from fastapi import FastAPI
+
         from api.routes.webhook_github import router
         app = FastAPI()
         app.include_router(router)
@@ -388,8 +388,8 @@ class TestBlastRadiusAnalyzer:
         )
 
         analyzer = BlastRadiusAnalyzer(neo4j=mock_neo4j, repo_path=".")
-        with patch("validation.test_runner.TestRunner") as MockRunner:
-            MockRunner.return_value.run = AsyncMock(return_value=mock_tr)
+        with patch("validation.test_runner.TestRunner") as mock_runner:
+            mock_runner.return_value.run = AsyncMock(return_value=mock_tr)
             report = await analyzer.analyze(fix, "payment-svc")
 
         # Consumer test triggered for billing-svc

@@ -12,7 +12,7 @@ Covers:
 import sys
 
 sys.path.insert(0, ".")
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,7 +28,7 @@ class TestExportResult:
             skipped_count=1,
             minio_path="s3://bucket/test.jsonl" if status == "completed" else None,
             status=status,
-            started_at=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
         )
 
     def test_success_true_for_completed(self):
@@ -70,7 +70,7 @@ class TestBuildTriple:
             "fix_id": "fix-001",
             "outcome": "accepted",
             "strategy_used": "null_reference",
-            "pipeline_at": datetime.now(timezone.utc),
+            "pipeline_at": datetime.now(UTC),
         }
         base.update(kwargs)
         return base
@@ -137,7 +137,7 @@ class TestDryRunExport:
                 "fix_explanation": "Added guard:\nif x is None:\n    raise\nreturn x",
                 "fix_confidence": 0.90, "fix_id": "f1", "outcome": "accepted",
                 "strategy_used": "null_reference",
-                "pipeline_at": datetime.now(timezone.utc),
+                "pipeline_at": datetime.now(UTC),
             }
         ])
         result = await exporter.export(dry_run=True)

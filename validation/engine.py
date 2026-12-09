@@ -89,7 +89,7 @@ class ValidationEngine:
         all_findings: list[dict] = []
         total_errors = 0
         total_warnings = 0
-        tools_used: list[str] = []
+        sa_results: list[StaticAnalysisResult] = []
         all_passed = True
 
         for patch in fix.patches:
@@ -99,7 +99,7 @@ class ValidationEngine:
             if not patched_content:
                 continue
             sa = await self._static.analyze(patch.file_path, patched_content)
-            tools_used.append(sa.tool)
+            sa_results.append(sa)
             all_findings.extend(sa.findings)
             total_errors += sa.error_count
             total_warnings += sa.warning_count
@@ -113,10 +113,12 @@ class ValidationEngine:
                 elif sa.raw_output:
                     report.blocking_issues.append(sa.raw_output[:200])
 
-        if tools_used:
+        if len(sa_results) == 1:
+            report.static_analysis = sa_results[0]
+        elif len(sa_results) > 1:
             report.static_analysis = StaticAnalysisResult(
                 passed=all_passed,
-                tool=",".join(sorted(set(tools_used))),
+                tool=",".join(sorted({s.tool for s in sa_results})),
                 findings=all_findings,
                 error_count=total_errors,
                 warning_count=total_warnings,

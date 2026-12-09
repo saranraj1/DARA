@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class EventBroadcaster:
     async def publish(self, payload: dict) -> None:
         """Publish an event to Redis Pub/Sub and local in-process SSE subscribers."""
         event = dict(payload)
-        event["_ts"] = datetime.now(timezone.utc).isoformat()
+        event["_ts"] = datetime.now(UTC).isoformat()
         msg = f"data: {json.dumps(event)}\n\n"
 
         # Publish cross-process via Redis (best-effort)

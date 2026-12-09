@@ -10,12 +10,11 @@ Unit tests covering reliability metrics persistence in PostgreSQL for every pipe
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from api.models.agent_schemas import Fix, PatchFile, ReviewResult, RootCauseResult
-from validation.sandbox_runner import SandboxResult
 from validation.engine import ValidationReport
 
 
@@ -97,7 +96,7 @@ class TestReliabilityMetricsPersistence:
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(0.9)))
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
         orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
-        
+
         validation = ValidationReport(
             fix_id="f1",
             passed=True,
@@ -106,7 +105,7 @@ class TestReliabilityMetricsPersistence:
             blocking_issues=[],
         )
         orch._validator = AsyncMock(validate=AsyncMock(return_value=validation))
-        
+
         review = ReviewResult(
             quality_score=0.95,
             correctness_passes=True,
@@ -168,7 +167,7 @@ class TestReliabilityMetricsPersistence:
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(0.8)))
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
         orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
-        
+
         validation = ValidationReport(
             fix_id="f2",
             passed=False,
@@ -177,7 +176,7 @@ class TestReliabilityMetricsPersistence:
             blocking_issues=["Test failed after 3 iterations"],
         )
         orch._validator = AsyncMock(validate=AsyncMock(return_value=validation))
-        
+
         review = ReviewResult(
             quality_score=0.4,
             correctness_passes=False,
@@ -193,12 +192,12 @@ class TestReliabilityMetricsPersistence:
 
         result = await orch.run(str(error_row.id))
 
-        assert result.status == "fixed"
+        assert result.status == "escalated"
         assert result.sandbox_iterations == 3
         pg.record_pipeline_run_completion.assert_awaited_once_with(
             error_id=str(error_row.id),
-            status="fixed",
-            stage_reached="fixed",
+            status="escalated",
+            stage_reached="escalated",
             stages_completed=result.stages_completed,
             sandbox_iterations=3,
             security_retries=0,
@@ -283,7 +282,7 @@ class TestReliabilityMetricsPersistence:
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
         orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
         orch._validator = AsyncMock(validate=AsyncMock(return_value=ValidationReport(fix_id="f3", passed=True, sandbox_passed=True)))
-        
+
         security_audit = SecurityAuditResult(
             rejected=True,
             has_high_severity=True,

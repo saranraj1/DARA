@@ -93,7 +93,6 @@ class GitHubSourceParser:
         Here we extract what's available in the webhook payload.
         """
         result: dict = {}
-        jobs_url = run.get("jobs_url", "")
         # Patterns to detect common CI failure types from commit messages/names
         conclusion_text = f"{run.get('name', '')} {run.get('conclusion', '')}"
 

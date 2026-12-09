@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ class GitAnalyzer:
     def get_recent_commits(self, file_path: str | None = None, days: int = 30, max_commits: int = 10) -> list[dict]:
         if not self._ok:
             return []
-        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
         cmd = ["log", f"--since={since}", f"--max-count={max_commits}",
                "--format=%H|%an|%ae|%aI|%s", "--name-only"]
         if file_path:

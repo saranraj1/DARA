@@ -17,8 +17,10 @@ class TestJsonExtractor:
         text = re.sub(r"```(?:json)?","",text).strip()
         m = re.search(r"\{.*\}", text, re.DOTALL)
         if m:
-            try: return json.loads(m.group())
-            except json.JSONDecodeError: pass
+            try:
+                return json.loads(m.group())
+            except json.JSONDecodeError:
+                pass
         return {}
 
     def test_clean_json(self):
@@ -109,8 +111,8 @@ class TestDifflibPatch:
         diff = list(difflib.unified_diff(orig.splitlines(keepends=True),
                                           fixed.splitlines(keepends=True),
                                           fromfile="a/app.py", tofile="b/app.py", lineterm=""))
-        assert any(l.startswith("+") and "if x else None" in l for l in diff)
-        changed = sum(1 for l in diff if l.startswith(("+","-")) and not l.startswith(("+++","---")))
+        assert any(ln.startswith("+") and "if x else None" in ln for ln in diff)
+        changed = sum(1 for ln in diff if ln.startswith(("+","-")) and not ln.startswith(("+++","---")))
         assert changed == 2
 
     def test_no_diff_when_identical(self):

@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, ".")
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -76,14 +76,14 @@ class TestBlameAttributionEngine:
         engine = self._engine(pg=mock_pg)
         result = await engine.attribute(
             service_name="payment-svc",
-            error_timestamp=datetime.now(timezone.utc),
+            error_timestamp=datetime.now(UTC),
         )
         assert result.blame_confidence == 0.0
         assert not result.deploy_found
 
     @pytest.mark.asyncio
     async def test_deploy_found_adds_base_confidence(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         mock_pg = MagicMock()
         mock_pg.get_latest_deploy_before = AsyncMock(return_value={
             "commit_sha": "abc123",
@@ -101,7 +101,7 @@ class TestBlameAttributionEngine:
 
     @pytest.mark.asyncio
     async def test_recent_deploy_boosts_confidence(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         mock_pg = MagicMock()
         mock_pg.get_latest_deploy_before = AsyncMock(return_value={
             "commit_sha": "xyz999",
@@ -120,7 +120,7 @@ class TestBlameAttributionEngine:
 
     @pytest.mark.asyncio
     async def test_old_deploy_lower_confidence_than_recent(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         mock_pg = MagicMock()
 
         # Old deploy (50h)
@@ -145,7 +145,7 @@ class TestBlameAttributionEngine:
 
     @pytest.mark.asyncio
     async def test_no_github_token_skips_enrichment(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         mock_pg = MagicMock()
         mock_pg.get_latest_deploy_before = AsyncMock(return_value={
             "commit_sha": "abc123",
@@ -160,7 +160,7 @@ class TestBlameAttributionEngine:
 
     @pytest.mark.asyncio
     async def test_blame_method_set_correctly(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         mock_pg = MagicMock()
         mock_pg.get_latest_deploy_before = AsyncMock(return_value={
             "commit_sha": "sha01",

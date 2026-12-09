@@ -11,7 +11,7 @@ Covers:
 import sys
 
 sys.path.insert(0, ".")
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -29,7 +29,7 @@ class TestFailingClass:
             acceptance_count=acceptance,
             sample_count=total,
             dominant_strategy="llm_single_file",
-            last_seen=datetime.now(timezone.utc),
+            last_seen=datetime.now(UTC),
         )
 
     def test_total_is_sum(self):
@@ -77,7 +77,7 @@ class TestStrategyMonitor:
             "acceptance_count": 2,
             "dominant_strategy": "network_timeout",
             "needs_refresh": True,
-            "last_seen": datetime.now(timezone.utc).isoformat(),
+            "last_seen": datetime.now(UTC).isoformat(),
             "signature_hash": "abc123",
             "template_id": None,
             "template_success_rate": None,

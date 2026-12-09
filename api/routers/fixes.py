@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import uuid as _uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -35,7 +35,7 @@ async def _write_audit(
             before_state={"outcome": before_outcome},
             after_state={"outcome": after_outcome},
             extra_data=extra or {},
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         sess.add(entry)
     logger.info("Audit written: action=%s fix=%s actor=%s", action, fix_id, actor)

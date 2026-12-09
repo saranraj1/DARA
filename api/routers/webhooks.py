@@ -340,8 +340,8 @@ async def _verify_slack_signature(request: Request) -> bool:
     timestamp = request.headers.get("X-Slack-Request-Timestamp", "")
 
     if not settings.slack_signing_secret:
-        if getattr(settings, "environment", "development") == "development" and getattr(
-            settings, "allow_unauth_dev", False
+        if getattr(settings, "environment", "development") == "development" and (
+            getattr(settings, "allow_unauth_dev", False) is True
         ):
             logger.warning("SLACK_SIGNING_SECRET not set — allowing in explicit allow_unauth_dev")
             return True

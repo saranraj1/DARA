@@ -12,7 +12,7 @@ POST /api/v1/deploy            — ingest a deploy event (CI/CD notification)
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -39,7 +39,7 @@ class DeployEventRequest(BaseModel):
     environment: str = "production"
     deployed_by: str | None = None
     version_tag: str | None = None
-    deployed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    deployed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 # ── Endpoints ─────────────────────────────────────────────────

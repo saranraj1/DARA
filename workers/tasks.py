@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC
 
 from workers.main import celery_app
 
@@ -140,12 +141,12 @@ async def _index(repo_path: str, service_name: str, extensions: list) -> dict:
     llm = get_llm_router(redis_client=redis.client)
     retriever = ContextRetriever(qdrant=get_qdrant(), llm_router=llm)
     chunker = ASTChunker()
-    SKIP = {"__pycache__", "node_modules", ".venv", ".git", "migrations"}
+    skip_dirs = {"__pycache__", "node_modules", ".venv", ".git", "migrations"}
 
     all_chunks, files = [], 0
     for ext in extensions:
         for fp in resolved_repo.rglob(f"*{ext}"):
-            if any(s in fp.parts for s in SKIP):
+            if any(s in fp.parts for s in skip_dirs):
                 continue
             chunks = chunker.chunk_file(str(fp), service=service_name)
             all_chunks.extend(chunks)
@@ -281,8 +282,8 @@ def run_strategy_evaluations(self) -> dict:
 
 
 async def _evaluate_strategies() -> dict:
-    import uuid
     from sqlalchemy import select
+
     from agents.strategy_evaluator import StrategyEvaluator
     from storage.models import StrategyVariant
     from storage.postgres import get_postgres
@@ -363,10 +364,11 @@ def export_fine_tuning_data(self) -> dict:
 
 
 async def _export_triples() -> dict:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from export.fine_tuning_exporter import FineTuningExporter
     exporter = FineTuningExporter()
-    since = datetime.now(timezone.utc) - timedelta(days=7)
+    since = datetime.now(UTC) - timedelta(days=7)
     result = await exporter.export(since_timestamp=since)
     logger.info(
         "export_fine_tuning_data: exported=%d triples path=%s",

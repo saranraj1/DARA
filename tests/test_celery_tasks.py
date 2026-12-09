@@ -14,11 +14,9 @@ Target: bring workers/tasks.py from 22% → ≥ 80%
 from __future__ import annotations
 
 import asyncio
-import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -67,7 +65,6 @@ class TestRunHelper:
         assert _run(_coro()) == 42
 
     def test_run_creates_new_loop_when_closed(self):
-        import asyncio
         from workers.tasks import _run
 
         # Close and clear the current loop to force branch
@@ -137,6 +134,7 @@ class TestAnalyzeErrorTask:
     def test_analyze_error_retries_on_failure(self, mock_analyze):
         """Task retries (Retry exception) when _analyze raises."""
         from celery.exceptions import Retry
+
         from workers.tasks import analyze_error
 
         call_count = [0]
@@ -185,6 +183,7 @@ class TestIndexRepositoryTask:
     @patch("workers.tasks._index")
     def test_index_repository_retries_on_failure(self, mock_index):
         from celery.exceptions import Retry
+
         from workers.tasks import index_repository
 
         async def _boom(repo_path, service, exts):

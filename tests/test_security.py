@@ -81,8 +81,8 @@ class TestSlackSignatureVerification:
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_missing_signing_secret_allows_in_dev(self):
-        """If SLACK_SIGNING_SECRET not set, dev mode allows through."""
+    async def test_missing_signing_secret_blocks_fail_closed(self):
+        """If SLACK_SIGNING_SECRET not set, signature verification fails closed."""
         from api.routers.webhooks import _verify_slack_signature
         mock_request = MagicMock()
         mock_request.headers = {}
@@ -91,7 +91,7 @@ class TestSlackSignatureVerification:
         with patch("api.routers.webhooks.settings") as mock_settings:
             mock_settings.slack_signing_secret = ""  # not configured
             result = await _verify_slack_signature(mock_request)
-        assert result is True  # dev permissive
+        assert result is False  # fail-closed
 
 
 class TestAuditLogger:

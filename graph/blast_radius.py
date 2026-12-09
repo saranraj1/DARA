@@ -98,7 +98,7 @@ class BlastRadiusReport:
     def to_prompt_block(self) -> str:
         """Formatted string for injection into FixerAgent prompt."""
         lines = [
-            f"=== DOWNSTREAM IMPACT (Blast Radius) ===",
+            "=== DOWNSTREAM IMPACT (Blast Radius) ===",
             f"Service: {self.service}",
             f"Downstream services affected: {self.downstream_count}",
         ]
@@ -109,7 +109,7 @@ class BlastRadiusReport:
                     f"calls={ds.get('call_count',0)})"
                 )
         if self.shared_api_contracts:
-            lines.append(f"⚠️  SHARED API CONTRACTS MODIFIED:")
+            lines.append("⚠️  SHARED API CONTRACTS MODIFIED:")
             for c in self.shared_api_contracts:
                 lines.append(f"  - {c}")
         if self.consumer_test_results:

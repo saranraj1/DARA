@@ -186,9 +186,10 @@ class Orchestrator:
 
         # Resolve per-service RepoPolicy (default: draft_only)
         policy: dict | None = None
-        if callable(getattr(type(self._pg), "get_repo_policy", None)):
+        get_policy_fn = getattr(self._pg, "get_repo_policy", None)
+        if callable(get_policy_fn):
             try:
-                maybe_policy = await self._pg.get_repo_policy(error.get("service") or "")
+                maybe_policy = await get_policy_fn(error.get("service") or "")
                 if isinstance(maybe_policy, dict):
                     policy = maybe_policy
             except Exception as exc:
@@ -211,23 +212,33 @@ class Orchestrator:
                 return result
 
         # Checkout isolated worktree when a service repo mirror is available or explicitly enabled
-        orig_repo_path = self._repo_path
+        workspace_mgr = getattr(self, "_workspace_mgr", None)
+        orig_repo_path = getattr(self, "_repo_path", ".")
         svc_name = error.get("service") or ""
-        explicit_repo = (policy or {}).get("repo_full_name") or self._settings.known_repos_map.get(svc_name)
+        explicit_repo = (policy or {}).get("repo_full_name") or (
+            self._settings.known_repos_map.get(svc_name)
+            if isinstance(getattr(self._settings, "known_repos_map", None), dict)
+            else None
+        )
         has_mirror = False
-        if explicit_repo:
+        if explicit_repo and workspace_mgr is not None:
             try:
-                has_mirror = (self._workspace_mgr._mirror_path(explicit_repo) / "HEAD").exists()
+                has_mirror = (workspace_mgr._mirror_path(explicit_repo) / "HEAD").exists()
             except Exception:
                 has_mirror = False
 
-        if explicit_repo and (has_mirror or policy is not None) and self._workspace_mgr._fallback_local in (None, Path(".")):
+        if (
+            workspace_mgr is not None
+            and explicit_repo
+            and (has_mirror or policy is not None)
+            and workspace_mgr._fallback_local in (None, Path("."))
+        ):
             token = self._github._get_token() if hasattr(self._github, "_get_token") else None
             # Only attempt remote bare clone when a mirror already exists or a token is present
             if has_mirror or token:
                 try:
-                    self._workspace_mgr._fallback_local = None
-                    with self._workspace_mgr.checkout_worktree(
+                    workspace_mgr._fallback_local = None
+                    with workspace_mgr.checkout_worktree(
                         repo_full_name=explicit_repo,
                         commit_sha=error.get("commit_sha"),
                         default_branch=(policy or {}).get("default_branch", "main"),
@@ -241,7 +252,7 @@ class Orchestrator:
                 except Exception as wt_err:
                     logger.warning("Worktree checkout failed for %s (%s); falling back to %s", explicit_repo, wt_err, orig_repo_path)
                 finally:
-                    self._workspace_mgr._fallback_local = Path(orig_repo_path).resolve() if orig_repo_path else None
+                    workspace_mgr._fallback_local = Path(orig_repo_path).resolve() if orig_repo_path else None
                     self._set_active_repo_path(orig_repo_path)
 
         return await self._run_post_template_stages(
@@ -658,9 +669,11 @@ class Orchestrator:
             return str(policy["repo_full_name"]).strip()
 
         import re
-        known: dict[str, str] = getattr(self._settings, "known_repos_map", {}) or getattr(
-            self._settings, "known_github_repos", {}
-        ) or {}
+        raw_known = getattr(self._settings, "known_repos_map", None)
+        known_val = raw_known if isinstance(raw_known, dict) else getattr(
+            self._settings, "known_github_repos", None
+        )
+        known: dict[str, str] = known_val if isinstance(known_val, dict) else {}
         if service_name in known:
             return known[service_name]
 

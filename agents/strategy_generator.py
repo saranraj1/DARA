@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from datetime import UTC
 
 logger = logging.getLogger(__name__)
 
@@ -303,10 +304,11 @@ OUTPUT FORMAT (strict JSON array, no markdown):
     async def _fetch_failure_history(self, error_class: str) -> list[str]:
         """Fetch recent rejection reasons from fixes for this error class."""
         try:
-            from datetime import datetime, timedelta, timezone
+            from datetime import datetime, timedelta
+
             from sqlalchemy import text
             pg = self._get_pg()
-            cutoff = datetime.now(timezone.utc) - timedelta(days=14)
+            cutoff = datetime.now(UTC) - timedelta(days=14)
             sql = text("""
                 SELECT COALESCE(NULLIF(f.reviewer_notes, ''), f.fix_explanation)
                 FROM fixes f

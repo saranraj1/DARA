@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from typing import AsyncGenerator
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import (
@@ -135,7 +135,7 @@ class PostgresClient:
             await sess.execute(
                 update(Error)
                 .where(Error.id == uuid.UUID(error_id))
-                .values(status="fixed", resolved_at=datetime.now(timezone.utc))
+                .values(status="fixed", resolved_at=datetime.now(UTC))
             )
 
     # ─── Fix CRUD ────────────────────────────────────────────
@@ -187,7 +187,7 @@ class PostgresClient:
         if pr_number:
             values["pr_number"] = pr_number
         if outcome in ("accepted", "auto_merged"):
-            values["approved_at"] = datetime.now(timezone.utc)
+            values["approved_at"] = datetime.now(UTC)
         async with self.session() as sess:
             await sess.execute(
                 update(Fix).where(Fix.id == uuid.UUID(fix_id)).values(**values)
@@ -240,9 +240,9 @@ class PostgresClient:
                 if status == "completed":
                     stages = list(run.stages_completed or [])
                     run.stages_completed = stages + [stage]
-                    run.completed_at = datetime.now(timezone.utc)
+                    run.completed_at = datetime.now(UTC)
                 elif status == "failed":
-                    run.completed_at = datetime.now(timezone.utc)
+                    run.completed_at = datetime.now(UTC)
 
     async def record_pipeline_run_completion(
         self,
@@ -279,7 +279,7 @@ class PostgresClient:
             run.security_retries = security_retries
             run.escalation_trigger = escalation_trigger
             run.error_message = error_message
-            run.completed_at = datetime.now(timezone.utc)
+            run.completed_at = datetime.now(UTC)
             await sess.flush()
             return str(run.id)
 
@@ -323,7 +323,7 @@ class PostgresClient:
                 # Increment success rate via moving average
                 row.success_rate = min(1.0, float(row.success_rate or 0.5) * 0.9 + 0.1)
                 row.times_used = int(row.times_used or 0) + 1
-                row.last_used_at = datetime.now(timezone.utc)
+                row.last_used_at = datetime.now(UTC)
                 row.example_fix = pattern.get("example_fix", row.example_fix)
             else:
                 row = PatternLibrary(
@@ -350,7 +350,7 @@ class PostgresClient:
             if row:
                 row.success_rate = max(0.0, float(row.success_rate or 0.5) * 0.85)
                 row.times_used = int(row.times_used or 0) + 1
-                row.last_used_at = datetime.now(timezone.utc)
+                row.last_used_at = datetime.now(UTC)
                 if row.success_rate < 0.2 and row.times_used >= 3:
                     row.is_active = False
 
@@ -428,7 +428,7 @@ class PostgresClient:
     async def cleanup_stale_errors(self, stale_after_minutes: int = 30) -> int:
         """Mark errors stuck in analyzing/fixing as failed after timeout."""
         from datetime import timedelta
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+        cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
         async with self.session() as sess:
             result = await sess.execute(
                 update(Error)
@@ -533,7 +533,6 @@ class PostgresClient:
         """List distinct traces with summary info."""
         from sqlalchemy import Integer, distinct, func, select
 
-
         from storage.models import DistributedTrace
         async with self.session() as sess:
             q = (
@@ -581,7 +580,7 @@ class PostgresClient:
     ) -> None:
         """Upsert a service→service call edge in service_topology."""
         import uuid as _uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -593,14 +592,14 @@ class PostgresClient:
             call_count=call_count,
             error_count=error_count,
             avg_latency_ms=avg_latency_ms,
-            last_seen=datetime.now(timezone.utc),
+            last_seen=datetime.now(UTC),
         ).on_conflict_do_update(
             constraint="uq_topology_edge",
             set_={
                 "call_count": ServiceTopology.call_count + call_count,
                 "error_count": ServiceTopology.error_count + error_count,
                 "avg_latency_ms": avg_latency_ms,
-                "last_seen": datetime.now(timezone.utc),
+                "last_seen": datetime.now(UTC),
             },
         )
         async with self.session() as sess:

@@ -307,7 +307,7 @@ class Settings(
         return self.environment == "production"
 
     @model_validator(mode="after")
-    def _validate_required_secrets(self) -> "Settings":
+    def _validate_required_secrets(self) -> Settings:
         """
         Fail immediately on startup with a clear, actionable message if any
         required secret is missing. Much better than a cryptic AttributeError

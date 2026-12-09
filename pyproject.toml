@@ -110,13 +110,21 @@ build-backend = "poetry.core.masonry.api"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"run_*.py" = ["E402", "E702", "E741", "F401"]
+"scripts/mock_server.py" = ["E701"]
+"migrations/*" = ["W291"]
+"tests/phase4_validation.py" = ["E402"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "--cov=. --cov-config=.coveragerc --cov-report=term-missing:skip-covered --cov-report=xml:coverage.xml --cov-fail-under=50 --ignore=tests/test_context.py"
+addopts = "--cov=. --cov-config=.coveragerc --cov-report=term-missing:skip-covered --cov-report=xml:coverage.xml --cov-fail-under=50"
 filterwarnings = [
     "ignore::DeprecationWarning:asttokens",
     "ignore:coroutine.*was never awaited:RuntimeWarning",

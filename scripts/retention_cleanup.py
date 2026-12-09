@@ -28,7 +28,7 @@ import argparse
 import asyncio
 import logging
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, ".")
 
@@ -45,6 +45,7 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
     Returns the count of deleted errors.
     """
     from sqlalchemy import delete, func, select
+
     from storage.models import Error, PipelineRun
 
     async with pg.session() as sess:
@@ -94,7 +95,7 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
     """
     try:
         from qdrant_client import AsyncQdrantClient
-        from qdrant_client.models import Filter, FieldCondition, Range
+        from qdrant_client.models import FieldCondition, Filter, Range
 
         from config.settings import get_settings
         settings = get_settings()
@@ -148,7 +149,7 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
 
 
 async def main(days: int, dry_run: bool) -> int:
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
     mode   = "DRY RUN" if dry_run else "LIVE"
 
     logger.info("=" * 60)

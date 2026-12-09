@@ -16,7 +16,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from api.middleware.auth import verify_token
 from api.middleware.logging import LoggingMiddleware
 from api.middleware.rate_limit import RateLimitMiddleware
-from api.routers import admin, auth, errors, fixes, health, metrics, traces, webhooks, events
+from api.routers import admin, auth, errors, events, fixes, health, metrics, traces, webhooks
 from api.routes.webhook_github import router as github_webhook_router
 from config.settings import get_settings
 from storage.neo4j_client import get_neo4j

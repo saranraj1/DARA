@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
-    from validation.security_auditor import SecurityAuditResult
+    pass
 
 
 class CodeChunk(BaseModel):

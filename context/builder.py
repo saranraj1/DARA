@@ -11,7 +11,7 @@ from context.git_analyzer import GitAnalyzer
 from context.retriever import ContextRetriever, count_tokens
 
 if TYPE_CHECKING:
-    from graph.blast_radius import BlastRadiusReport
+    pass
 
 logger = logging.getLogger(__name__)
 

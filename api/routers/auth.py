@@ -11,7 +11,7 @@ from __future__ import annotations
 import hmac
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -34,7 +34,7 @@ def _make_token(
     token_type: str = "access",
 ) -> dict[str, Any]:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     access_exp = now + timedelta(hours=settings.jwt_expire_hours)
     refresh_exp = now + timedelta(days=7)
 
@@ -190,7 +190,7 @@ async def logout(authorization: str | None = Header(None, alias="Authorization")
             jti = payload.get("jti")
             exp = payload.get("exp")
             if jti and exp:
-                ttl = max(60, int(exp - datetime.now(timezone.utc).timestamp()))
+                ttl = max(60, int(exp - datetime.now(UTC).timestamp()))
                 from storage.redis_client import get_redis
 
                 await get_redis().client.setex(f"jwt:revoked:{jti}", ttl, "1")

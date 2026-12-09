@@ -20,6 +20,7 @@ import hmac
 import logging
 import os
 import uuid
+from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import APIKeyHeader
@@ -48,7 +49,7 @@ def _parse_uuid(raw_id: str, field_name: str = "id") -> uuid.UUID:
 
 
 async def _require_admin(
-    request: "Request",
+    request: Request,
     token: str | None = Depends(_admin_key_header),
 ) -> None:
     """
@@ -69,7 +70,7 @@ async def _require_admin(
         )
 
 
-def _get_org_id(request: "Request") -> str:
+def _get_org_id(request: Request) -> str:
     """
     Extract the active org_id for multi-tenant DB scoping.
     Priority: verified JWT org claim -> X-Org-Id header -> default.
@@ -112,7 +113,7 @@ async def admin_stats() -> dict:
     from storage.models import PatternLibrary
     async with postgres.session() as sess:
         pattern_count = await sess.scalar(
-            select(func.count(PatternLibrary.id)).where(PatternLibrary.is_active == True)
+            select(func.count(PatternLibrary.id)).where(PatternLibrary.is_active.is_(True))
         )
     stats["active_patterns"] = pattern_count or 0
     return stats
@@ -184,6 +185,7 @@ async def admin_errors(
 async def admin_error_detail(error_id: str) -> dict:
     """Returns the complete error record including stack trace and all metadata."""
     from sqlalchemy import func, select
+
     from storage.models import Error, Fix
 
     parsed_id = _parse_uuid(error_id, "error_id")
@@ -276,7 +278,8 @@ async def admin_fixes(
 async def admin_fix_detail(fix_id: str) -> dict:
     """Returns the complete fix record including patch content and validation results."""
     from sqlalchemy import select
-    from storage.models import Fix, Error, AuditLog
+
+    from storage.models import AuditLog, Error, Fix
 
     parsed_id = _parse_uuid(fix_id, "fix_id")
     postgres = get_postgres()
@@ -374,7 +377,7 @@ async def admin_patterns() -> dict:
         rows = (
             await sess.execute(
                 select(PatternLibrary)
-                .where(PatternLibrary.is_active == True)
+                .where(PatternLibrary.is_active.is_(True))
                 .order_by(PatternLibrary.success_rate.desc())
                 .limit(100)
             )
@@ -401,6 +404,7 @@ async def admin_reindex(
 ) -> dict:
     """Enqueue a repo re-index task via Celery."""
     from pathlib import Path
+
     from patch.workspace_manager import safe_join
 
     try:
@@ -526,7 +530,8 @@ async def admin_strategies() -> dict:
     Returns strategy variant performance synthesized from Fix records.
     Groups fixes by (error_class, strategy) and computes acceptance rate.
     """
-    from sqlalchemy import case as sa_case, func, select
+    from sqlalchemy import case as sa_case
+    from sqlalchemy import func, select
 
     from storage.models import Error, Fix
 
@@ -579,12 +584,14 @@ async def admin_throughput() -> dict:
     Each bucket has: label (HH:MM), ingested (error count), fixed (accepted fix count).
     Derived from real Error and Fix rows in Postgres.
     """
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from sqlalchemy import func, select
+
     from storage.models import Error, Fix
 
     postgres = get_postgres()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(minutes=60)
     bucket_starts = [now - timedelta(minutes=(i + 1) * 5) for i in range(11, -1, -1)]
     ingested_counts = [0] * 12
@@ -592,7 +599,7 @@ async def admin_throughput() -> dict:
 
     def _bucket_index(ts: datetime) -> int | None:
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.replace(tzinfo=UTC)
         delta_min = (now - ts).total_seconds() / 60.0
         if delta_min < 0 or delta_min > 60:
             return None
@@ -677,6 +684,7 @@ async def admin_errors_by_class() -> dict:
     Used for the 'errors by class' bar chart on the dashboard.
     """
     from sqlalchemy import func, select
+
     from storage.models import Error
 
     postgres = get_postgres()
@@ -704,12 +712,15 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
     a live rate-spike check by comparing the last-10-min error rate to
     the rolling 1-hour baseline — no TimescaleDB required.
     """
-    from datetime import timedelta, timezone as tz, datetime as dt
+    from datetime import datetime as dt
+    from datetime import timedelta
+
     from sqlalchemy import func, select, text
+
     from storage.models import Error
 
     postgres = get_postgres()
-    cutoff = dt.now(tz.utc) - timedelta(hours=hours)
+    cutoff = dt.now(UTC) - timedelta(hours=hours)
 
     stored = []
     async with postgres.session() as sess:
@@ -748,7 +759,7 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
 
         # Live rate-spike fallback (always runs)
         live_anomalies = []
-        now = dt.now(tz.utc)
+        now = dt.now(UTC)
         window_start = now - timedelta(minutes=10)
         baseline_start = now - timedelta(hours=1)
         baseline_end = now - timedelta(minutes=10)
@@ -793,12 +804,16 @@ async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
     Returns per-ISO-week acceptance rate and average confidence for the last N weeks.
     Used for the trend line chart on the Strategy page.
     """
-    from datetime import timedelta, timezone as tz, datetime as dt
-    from sqlalchemy import case as sa_case, func, select, text
+    from datetime import datetime as dt
+    from datetime import timedelta
+
+    from sqlalchemy import case as sa_case
+    from sqlalchemy import func, select
+
     from storage.models import Fix
 
     postgres = get_postgres()
-    since = dt.now(tz.utc) - timedelta(weeks=weeks)
+    since = dt.now(UTC) - timedelta(weeks=weeks)
 
     buckets = []
     async with postgres.session() as sess:
@@ -841,7 +856,7 @@ async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
                 if total > 0:
                     from datetime import datetime as dt2
                     buckets.append({
-                        "week": dt2.now(tz.utc).strftime("%Y-W%V"),
+                        "week": dt2.now(UTC).strftime("%Y-W%V"),
                         "week_start": since.isoformat(),
                         "total": total,
                         "accepted": accepted,
@@ -865,12 +880,13 @@ async def admin_export_fine_tuning(
     dataset from approved, high-confidence fix pairs.
     dry_run=True previews the export without writing to MinIO.
     """
-    from datetime import timedelta, timezone as tz, datetime as dt
+    from datetime import datetime as dt
+    from datetime import timedelta
     try:
         from export.fine_tuning_exporter import FineTuningExporter
         postgres = get_postgres()
         exporter = FineTuningExporter(postgres=postgres)
-        since = dt.now(tz.utc) - timedelta(days=days)
+        since = dt.now(UTC) - timedelta(days=days)
         result = await exporter.export(since_timestamp=since, dry_run=dry_run)
         return {
             "status": result.status if result else "error",
@@ -989,11 +1005,12 @@ async def admin_workers() -> dict:
     Uses celery inspect.
     """
     try:
-        from workers.main import celery_app
         # Make the blocking Celery calls async-friendly
         import asyncio
+
+        from workers.main import celery_app
         loop = asyncio.get_event_loop()
-        
+
         # We use a timeout to prevent hanging if Celery is down
         def _get_stats():
             i = celery_app.control.inspect(timeout=1.0)
@@ -1003,9 +1020,9 @@ async def admin_workers() -> dict:
                 "stats": i.stats() or {},
                 "ping": i.ping() or {}
             }
-            
+
         data = await loop.run_in_executor(None, _get_stats)
-        
+
         workers = []
         for worker_name, stats in data["stats"].items():
             active_tasks = data["active"].get(worker_name, [])
@@ -1024,7 +1041,7 @@ async def admin_workers() -> dict:
                     } for t in active_tasks
                 ]
             })
-            
+
         return {
             "status": "ok",
             "workers": workers,
@@ -1043,8 +1060,9 @@ async def admin_search(q: str = Query(..., min_length=2, max_length=200)) -> dic
     and audit logs (action, actor) for the given query string.
     Returns up to 25 results grouped by type.
     """
-    from sqlalchemy import select, or_, func
-    from storage.models import Error, Fix, AuditLog
+    from sqlalchemy import func, or_, select
+
+    from storage.models import AuditLog, Error, Fix
 
     postgres = get_postgres()
     term = f"%{q.lower()}%"
@@ -1114,7 +1132,7 @@ async def admin_search(q: str = Query(..., min_length=2, max_length=200)) -> dic
                     "id": str(r.id),
                     "title": r.action or "audit event",
                     "subtitle": f"by {r.actor or 'system'} · resource: {str(r.resource_id or '')[:14]}",
-                    "href": f"/audit",
+                    "href": "/audit",
                     "meta": None,
                 })
         except Exception:
@@ -1209,6 +1227,7 @@ async def pattern_promotion_candidates() -> dict:
     These are "pending" patterns that can be promoted to is_active=True.
     """
     from sqlalchemy import select
+
     from storage.models import PatternLibrary
 
     postgres = get_postgres()
@@ -1260,9 +1279,9 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
 
     Pass ?dry_run=true to preview without writing.
     """
-    from datetime import datetime, timezone
     from sqlalchemy import select
-    from storage.models import PatternLibrary, AuditLog
+
+    from storage.models import AuditLog, PatternLibrary
 
     postgres = get_postgres()
     promoted = []
@@ -1349,7 +1368,9 @@ async def pattern_stats() -> dict:
     Returns aggregate stats for the pattern library:
     active count, inactive count, avg success rate, top error classes.
     """
-    from sqlalchemy import case as sa_case, func, select
+    from sqlalchemy import case as sa_case
+    from sqlalchemy import func, select
+
     from storage.models import PatternLibrary
 
     postgres = get_postgres()

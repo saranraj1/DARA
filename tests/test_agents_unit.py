@@ -16,7 +16,6 @@ Coverage target: 70%+ on agents/ module.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -24,7 +23,6 @@ import pytest
 
 from api.models.agent_schemas import Fix, PatchFile, ReviewResult, RootCauseResult
 from context.builder import ContextBundle
-
 
 # ─────────────────────────── Fixtures ────────────────────────────────────────
 
@@ -548,7 +546,6 @@ class TestStrategyMonitorWinRates:
         monitor = self._make_monitor()
 
         # Mock Postgres to return specific rows
-        from agents.strategy_monitor import StrategyWinRate
         mock_pg = AsyncMock()
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)

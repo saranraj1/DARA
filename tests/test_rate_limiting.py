@@ -15,6 +15,8 @@ sys.path.insert(0, ".")
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 
 class TestRateLimitMiddleware:
 
@@ -86,10 +88,9 @@ class TestRateLimitMiddleware:
             r = client.get("/api/test")
             assert r.status_code == 200
 
-    def test_check_and_increment_uses_pipeline(self):
+    @pytest.mark.asyncio
+    async def test_check_and_increment_uses_pipeline(self):
         """Unit test: _check_and_increment returns the INCR result."""
-        import asyncio
-
         from fastapi import FastAPI
 
         from api.middleware.rate_limit import RateLimitMiddleware
@@ -99,11 +100,11 @@ class TestRateLimitMiddleware:
         mock_pipeline.incr = MagicMock()
         mock_pipeline.expire = MagicMock()
         mock_pipeline.execute = AsyncMock(return_value=[5, True])
+        mock_pipeline.__aenter__ = AsyncMock(return_value=mock_pipeline)
+        mock_pipeline.__aexit__ = AsyncMock(return_value=False)
 
         mock_redis = MagicMock()
         mock_redis.pipeline = MagicMock(return_value=mock_pipeline)
 
-        count = asyncio.get_event_loop().run_until_complete(
-            mw._check_and_increment(mock_redis, "test-key", 60)
-        )
+        count = await mw._check_and_increment(mock_redis, "test-key", 60)
         assert count == 5

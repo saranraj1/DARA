@@ -235,7 +235,12 @@ class LLMRouter:
         character-count / 4 as a fallback for Gemini.
         """
         try:
-            from monitoring.metrics import estimate_llm_cost_usd, llm_cost_usd_total, llm_token_batch_size, llm_tokens_total
+            from monitoring.metrics import (
+                estimate_llm_cost_usd,
+                llm_cost_usd_total,
+                llm_token_batch_size,
+                llm_tokens_total,
+            )
 
             # Best-effort token count
             try:

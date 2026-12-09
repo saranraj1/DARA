@@ -17,7 +17,6 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from monitoring import metrics
 from patch.workspace_manager import safe_join
@@ -28,12 +27,12 @@ logger = logging.getLogger(__name__)
 @dataclass
 class PatchResult:
     success: bool
-    temp_dir: Optional[str]
+    temp_dir: str | None
     files_modified: list[str]
     validation_passed: bool
     ruff_errors: list[dict]
-    error: Optional[str] = None
-    original_backup: Optional[str] = None
+    error: str | None = None
+    original_backup: str | None = None
 
 
 class PatchApplier:

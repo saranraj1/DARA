@@ -25,12 +25,10 @@ Endpoints served:
 from __future__ import annotations
 
 import random
-import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -61,7 +59,7 @@ _FIXES:  list[dict] = []
 
 def _seed():
     random.seed(42)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     for i in range(40):
         eid = str(uuid.uuid4())
@@ -109,7 +107,7 @@ _seed()
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "server": "mock", "timestamp": datetime.now(timezone.utc).isoformat()}
+    return {"status": "ok", "server": "mock", "timestamp": datetime.now(UTC).isoformat()}
 
 @app.get("/health/ready")
 async def health_ready():
@@ -203,7 +201,7 @@ async def admin_patterns(x_admin_token: str | None = Header(None)):
             "use_count": random.randint(5, 82),
             "acceptance_count": random.randint(3, 60),
             "status": random.choice(["active", "active", "active", "deprecated"]),
-            "last_used": (datetime.now(timezone.utc) - timedelta(hours=random.randint(1, 168))).isoformat(),
+            "last_used": (datetime.now(UTC) - timedelta(hours=random.randint(1, 168))).isoformat(),
         }
         for i, ec in enumerate(ERROR_CLASSES)
     ]
@@ -220,7 +218,7 @@ async def admin_pipeline(error_id: str, x_admin_token: str | None = Header(None)
         error = {
             "id": error_id, "error_class": "null_reference", "service": "orders-svc",
             "severity": "P2", "status": "fixed", "message": "Mock error for pipeline view",
-            "signature": "sha:abc123", "created_at": datetime.now(timezone.utc).isoformat(),
+            "signature": "sha:abc123", "created_at": datetime.now(UTC).isoformat(),
         }
     return {
         "error": error,
@@ -252,7 +250,7 @@ async def admin_audit(
         "fix_approved", "error_ingested", "error_ingested",
     ]
     actors = ["system", "reviewer@acme.com", "admin", "celery-beat", "webhook"]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     items = [
         {
             "id": str(uuid.uuid4()),
@@ -318,7 +316,7 @@ async def topology():
 async def traces(limit: int = Query(20), x_admin_token: str | None = Header(None)):
     _check_token(x_admin_token)
     random.seed(33)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     items = [
         {
             "trace_id": uuid.uuid4().hex,

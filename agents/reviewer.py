@@ -22,7 +22,7 @@ from pathlib import Path
 
 from api.models.agent_schemas import Fix, ReviewResult, RootCauseResult
 from config.settings import get_settings
-from validation.security_auditor import SecurityAuditResult, SecurityAuditor
+from validation.security_auditor import SecurityAuditor, SecurityAuditResult
 
 logger = logging.getLogger(__name__)
 PROMPT_PATH = Path("prompts/reviewer_v1.txt")

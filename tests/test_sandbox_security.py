@@ -9,8 +9,6 @@ Unit tests for:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,7 +16,6 @@ import pytest
 from api.models.agent_schemas import Fix, PatchFile, ReviewResult, RootCauseResult
 from validation.sandbox_runner import SandboxResult, SandboxRunner
 from validation.security_auditor import SecurityAuditor, SecurityAuditResult, SecurityFinding
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixtures
@@ -108,7 +105,7 @@ class TestSandboxRunnerDocker:
 
         call_count = 0
 
-        async def docker_side_effect(f):
+        async def docker_side_effect(f, **_kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -155,25 +152,17 @@ class TestSandboxRunnerDocker:
         assert result.iterations == MAX_ITERATIONS
 
     @pytest.mark.asyncio
-    async def test_docker_unavailable_falls_back_to_file_runner(self):
-        """When Docker is unavailable, falls back to file-system TestRunner."""
+    async def test_docker_unavailable_fails_closed(self):
+        """When Docker is unavailable, SandboxRunner fails closed with sandbox_unavailable."""
         fix = make_fix()
         runner = SandboxRunner(repo_path=".")
 
-        from validation.test_runner import TestRunResult
-        file_result = TestRunResult(
-            passed=True, test_count=3, tests_passed=3,
-            tests_failed=0, coverage_pct=None, duration_ms=120,
-        )
-
-        with (
-            patch.object(runner, "_docker_ok", new=AsyncMock(return_value=False)),
-            patch.object(runner._file_runner, "run", new=AsyncMock(return_value=file_result)),
-        ):
+        with patch.object(runner, "_docker_ok", new=AsyncMock(return_value=False)):
             result = await runner.run(fix)
 
-        assert result.passed is True
+        assert result.passed is False
         assert result.used_docker is False
+        assert "sandbox_unavailable" in result.failure_log
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -397,7 +386,6 @@ class TestOrchestratorSecurityRetry:
     @pytest.mark.asyncio
     async def test_security_retry_calls_fixer_again(self):
         """On HIGH security rejection, FixerAgent.generate is called again."""
-        from agents.orchestrator import MAX_SECURITY_RETRIES
 
         # First review: security rejection. Second review: approve.
         root_cause = make_root_cause()
@@ -446,9 +434,11 @@ class TestOrchestratorSecurityRetry:
         assert final_review.overall_recommendation == "approve"
         assert retries == 1
         assert mock_fixer.generate.call_count == 1
-        # Check constraints were injected
+        # Check constraints were injected cleanly without mutating message
         call_error = mock_fixer.generate.call_args[0][2]
-        assert "SECURITY REWRITE REQUIRED" in call_error["message"]
+        assert "SECURITY REWRITE REQUIRED" in (
+            call_error.get("security_constraints") or call_error.get("message", "")
+        )
 
     @pytest.mark.asyncio
     async def test_security_blocked_after_max_retries(self):

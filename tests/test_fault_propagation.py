@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, ".")
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -42,7 +42,7 @@ def make_span(
         status_code=status,
         status_message=message,
         duration_ms=duration_ms,
-        started_at=datetime(2026, 4, 18, 10, 0, started_offset_sec, tzinfo=timezone.utc),
+        started_at=datetime(2026, 4, 18, 10, 0, started_offset_sec, tzinfo=UTC),
         attributes=attrs or {},
     )
 

@@ -40,7 +40,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ class FailingClass:
     dominant_strategy: str
     last_seen: datetime | None
     needs_refresh: bool = False
-    flagged_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    flagged_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     signature_hash: str = ""
     template_id: str | None = None
     template_success_rate: float | None = None
@@ -159,9 +159,10 @@ class StrategyMonitor:
         """
         try:
             from datetime import timedelta
+
             from sqlalchemy import text
             pg = self._get_pg()
-            cutoff = datetime.now(timezone.utc) - timedelta(days=int(lookback_days))
+            cutoff = datetime.now(UTC) - timedelta(days=int(lookback_days))
 
             # Build the query — optionally filter by error_class
             where_class = "AND e.error_class = :error_class" if error_class else ""
@@ -375,7 +376,7 @@ class StrategyMonitor:
                 ],
                 "graph_stats": graph_stats,
                 "variant_counts": variant_counts,
-                "scanned_at": datetime.now(timezone.utc).isoformat(),
+                "scanned_at": datetime.now(UTC).isoformat(),
             }
         except Exception as e:
             logger.warning("StrategyMonitor.get_dashboard_data failed: %s", e)
@@ -430,9 +431,10 @@ class StrategyMonitor:
         """
         try:
             from datetime import timedelta
+
             from sqlalchemy import text
             pg = self._get_pg()
-            cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+            cutoff = datetime.now(UTC) - timedelta(days=30)
             sql = text("""
                 SELECT
                     e.error_class,

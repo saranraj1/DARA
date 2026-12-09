@@ -1,16 +1,12 @@
 [run]
-source = agents, api/routers, context, graph, storage/models.py
+source = agents, api, context, export, feedback, graph, ingestion, monitoring, output, patch, storage/models.py, storage/postgres.py, validation, workers
 omit =
     tests/*
     */__pycache__/*
     */site-packages/*
     run_*.py
     verify_*.py
-    workers/*
-    validation/*
-    monitoring/*
-    alembic/*
-    output/*
+    migrations/*
 
 [report]
 exclude_lines =
@@ -18,5 +14,3 @@ exclude_lines =
     def __repr__
     if TYPE_CHECKING:
     raise NotImplementedError
-    except Exception:
-    pass

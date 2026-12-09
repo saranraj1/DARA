@@ -112,9 +112,7 @@ pattern_library_size = Gauge(
 )
 
 # -- Rate Limiting (Week 10-11) -------
-from prometheus_client import Counter as _Counter
-
-rate_limit_hits = _Counter(
+rate_limit_hits = Counter(
     'dara_rate_limit_hits_total',
     'Number of requests rejected by rate limiter',
     ['key_type'],

@@ -37,8 +37,8 @@ def make_patch_obj(file_path: str, orig: str, fixed: str):
         lineterm="",
     ))
     diff = "\n".join(diff_lines)
-    changed = sum(1 for l in diff_lines if l.startswith(("+", "-"))
-                  and not l.startswith(("+++", "---")))
+    changed = sum(1 for ln in diff_lines if ln.startswith(("+", "-"))
+                  and not ln.startswith(("+++", "---")))
     return PatchFile(
         file_path=file_path,
         unified_diff=diff,
@@ -98,7 +98,8 @@ class TestPatchApplier:
         tmp_dir, backup_dir = applier._copy_to_temp(Path("."), ["totally/fake/file.py"])
         assert (tmp_dir / "totally/fake/file.py").exists()
         import shutil
-        shutil.rmtree(tmp_dir); shutil.rmtree(backup_dir)
+        shutil.rmtree(tmp_dir)
+        shutil.rmtree(backup_dir)
 
     @pytest.mark.asyncio
     async def test_validate_safe_code_passes(self, applier):
@@ -163,5 +164,5 @@ class TestGitCommitter:
 
     def test_is_git_repo(self):
         from patch.git_committer import GitCommitter
-        g = GitCommitter(".")
+        GitCommitter(".")
         assert (Path(".") / ".git").exists()

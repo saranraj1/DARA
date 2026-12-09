@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ class SpanIngester:
         # OTel time is nanoseconds since epoch
         start_ns = int(raw.get("startTimeUnixNano", 0))
         end_ns = int(raw.get("endTimeUnixNano", 0))
-        started_at = datetime.fromtimestamp(start_ns / 1e9, tz=timezone.utc) if start_ns else datetime.now(timezone.utc)
+        started_at = datetime.fromtimestamp(start_ns / 1e9, tz=UTC) if start_ns else datetime.now(UTC)
         duration_ms = int((end_ns - start_ns) / 1e6) if end_ns and start_ns else None
 
         # Status
@@ -218,7 +218,7 @@ class SpanIngester:
                 if isinstance(started_at_raw, str) and started_at_raw.strip():
                     started_at = datetime.fromisoformat(started_at_raw.replace("Z", "+00:00"))
                 else:
-                    started_at = datetime.now(timezone.utc)
+                    started_at = datetime.now(UTC)
 
                 spans.append(NormalisedSpan(
                     trace_id=str(raw.get("trace_id", "")),

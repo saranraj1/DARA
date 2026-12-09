@@ -230,7 +230,6 @@ class FaultPropagationMapper:
         seen = {root_service}
 
         # Build child relationships among ERROR spans only
-        error_ids = {s["span_id"]: s for s in error_spans}
         children: dict[str, list[dict]] = {}
         for s in error_spans:
             pid = s.get("parent_span_id", "")
@@ -292,7 +291,6 @@ class FaultPropagationMapper:
                     "fault boundary is clear"
                 )
 
-        error_ids = {s["span_id"] for s in error_spans}
         orphans = [
             s for s in error_spans
             if s.get("parent_span_id")

@@ -33,7 +33,7 @@ import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -307,7 +307,7 @@ class MemoryConsolidationAgent:
                     .where(PipelineRun.id == uuid.UUID(pipeline_run_id))
                     .values(
                         memory_consolidated=True,
-                        memory_consolidated_at=datetime.now(timezone.utc),
+                        memory_consolidated_at=datetime.now(UTC),
                     )
                 )
         except Exception as e:

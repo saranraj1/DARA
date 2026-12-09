@@ -9,15 +9,13 @@ Tests for workers/beat.py:
 """
 from __future__ import annotations
 
-import pytest
-
 
 class TestBeatScheduleStructure:
 
     def _get_schedule(self):
         """Import beat module (registers side-effects) and return schedule dict."""
-        from workers.main import celery_app
         import workers.beat  # noqa: F401 — registers beat_schedule as side effect
+        from workers.main import celery_app
         return celery_app.conf.beat_schedule
 
     def test_all_phase1_2_tasks_registered(self):
@@ -56,7 +54,7 @@ class TestBeatScheduleStructure:
         sched = entry["schedule"]
         assert isinstance(sched, crontab)
         assert entry["args"] == [".", "dara-self", [".py"]]
-        assert entry["options"]["queue"] == "low_priority"
+        assert entry["options"]["queue"] == "dara:indexing"
 
     def test_cleanup_stale_schedule(self):
         from celery.schedules import crontab
@@ -64,7 +62,7 @@ class TestBeatScheduleStructure:
         entry = schedule["cleanup-stale-pipelines"]
         assert entry["task"] == "workers.tasks.cleanup_stale_pipelines"
         assert isinstance(entry["schedule"], crontab)
-        assert entry["options"]["queue"] == "maintenance"
+        assert entry["options"]["queue"] == "dara:maintenance"
 
     def test_warm_stats_schedule(self):
         from celery.schedules import crontab
@@ -92,7 +90,7 @@ class TestBeatScheduleStructure:
         entry = schedule["strategy-monitor-scan"]
         assert entry["task"] == "workers.tasks.strategy_monitor_scan"
         assert isinstance(entry["schedule"], crontab)
-        assert entry["options"]["queue"] == "maintenance"
+        assert entry["options"]["queue"] == "dara:maintenance"
 
     def test_strategy_evaluations_daily_3am(self):
         from celery.schedules import crontab
@@ -101,7 +99,7 @@ class TestBeatScheduleStructure:
         assert entry["task"] == "workers.tasks.run_strategy_evaluations"
         sched = entry["schedule"]
         assert isinstance(sched, crontab)
-        assert entry["options"]["queue"] == "maintenance"
+        assert entry["options"]["queue"] == "dara:maintenance"
 
     def test_anomaly_detection_every_2_minutes(self):
         schedule = self._get_schedule()
@@ -109,7 +107,7 @@ class TestBeatScheduleStructure:
         assert entry["task"] == "workers.tasks.run_anomaly_detection"
         # Every 2 minutes = 120 seconds float schedule
         assert entry["schedule"] == 120.0
-        assert entry["options"]["queue"] == "maintenance"
+        assert entry["options"]["queue"] == "dara:maintenance"
 
     def test_export_fine_tuning_weekly_sunday(self):
         from celery.schedules import crontab
@@ -117,20 +115,20 @@ class TestBeatScheduleStructure:
         entry = schedule["export-fine-tuning-data"]
         assert entry["task"] == "workers.tasks.export_fine_tuning_data"
         assert isinstance(entry["schedule"], crontab)
-        assert entry["options"]["queue"] == "low_priority"
+        assert entry["options"]["queue"] == "dara:maintenance"
 
     def test_timezone_utc(self):
-        from workers.main import celery_app
         import workers.beat  # noqa: F401
+        from workers.main import celery_app
         assert celery_app.conf.timezone == "UTC"
 
     def test_task_queues_defined(self):
-        from workers.main import celery_app
         import workers.beat  # noqa: F401
+        from workers.main import celery_app
         queues = celery_app.conf.task_queues
-        assert "default" in queues
-        assert "low_priority" in queues
-        assert "maintenance" in queues
+        assert "dara:analysis" in queues
+        assert "dara:indexing" in queues
+        assert "dara:maintenance" in queues
 
 
 class TestBeatTaskNameResolution:
@@ -138,9 +136,9 @@ class TestBeatTaskNameResolution:
 
     def test_all_task_names_importable(self):
         """All tasks referenced in the beat schedule must be importable."""
-        from workers.main import celery_app
-        import workers.beat   # noqa: F401
+        import workers.beat  # noqa: F401
         import workers.tasks  # noqa: F401 — registers all tasks
+        from workers.main import celery_app
 
         schedule = celery_app.conf.beat_schedule
         registered = set(celery_app.tasks.keys())
@@ -153,9 +151,9 @@ class TestBeatTaskNameResolution:
 
     def test_phase3_task_names_match_registered(self):
         """Phase 3 task names must exactly match their @celery_app.task(name=...) declarations."""
-        from workers.main import celery_app
-        import workers.beat   # noqa: F401
+        import workers.beat  # noqa: F401
         import workers.tasks  # noqa: F401
+        from workers.main import celery_app
 
         phase3_names = [
             "workers.tasks.strategy_monitor_scan",
