@@ -10,7 +10,7 @@
 ![Neo4j](https://img.shields.io/badge/Neo4j-5-008CC1?style=for-the-badge&logo=neo4j&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
-**An autonomous, production-grade AI pipeline that detects software bugs, traces root causes, generates verified patches, and submits GitHub Pull Requests — all without human intervention.**
+**A production-oriented autonomous AI software-repair pipeline that detects bugs, traces root causes, generates validated patches, and automates eligible low-risk fixes while escalating uncertain or high-risk cases for human review.**
 
 [Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Configuration](#-configuration) · [API Reference](#-api-reference) · [Pipeline Stages](#-pipeline-stages) · [Contributing](#-contributing)
 
@@ -20,13 +20,14 @@
 
 ## 🌟 Overview
 
-**DARA** (Distributed Architecture Root-cause Agent) is an end-to-end autonomous bug resolution system. When an error is ingested — via OpenTelemetry traces, Slack alerts, GitHub webhooks, or direct API — DARA spins up a multi-agent pipeline that:
+**DARA** (Distributed Architecture Root-cause Agent) is a production-oriented autonomous AI software-repair pipeline that automates eligible low-risk fixes while escalating uncertain or high-risk cases for human review. When an error is ingested — via OpenTelemetry traces, Slack alerts, GitHub webhooks, or direct API — DARA coordinates a multi-agent pipeline that:
 
 1. **Diagnoses** the root cause using LLM-powered analysis and vector-search context
 2. **Generates** a unified diff patch using a dedicated FixerAgent
-3. **Validates** the fix in an isolated Docker sandbox (with iterative self-healing)
-4. **Reviews** the fix for quality and security (Bandit + Semgrep)
-5. **Submits** a GitHub Pull Request and sends a Slack notification
+3. **Analyzes** cross-service blast radius using Neo4j service dependency graphs
+4. **Validates** the fix with static analysis (Ruff S*/E9*) and an isolated Docker sandbox with self-healing rediagnosis (≤3 iterations)
+5. **Reviews** the fix for quality and security (Bandit + Semgrep) with security-retry rewriting (≤2 retries)
+6. **Outputs** validated patches via GitHub Pull Requests and Slack notifications
 
 DARA is designed to handle **polyglot codebases** (Python, Go, TypeScript), integrates a **Neo4j blast-radius analyzer** to prevent cascading failures, and ships with **full observability** via Prometheus, Grafana, and Jaeger.
 
@@ -43,11 +44,11 @@ DARA is designed to handle **polyglot codebases** (Python, Go, TypeScript), inte
 | 📊 **Blast Radius Analysis** | Neo4j graph traversal to detect cross-service impact before merging |
 | 🌐 **Polyglot AST Parsing** | Tree-sitter support for Python, Go, and TypeScript |
 | 📡 **Multi-source Ingestion** | OpenTelemetry, GitHub webhooks, Slack, REST API |
-| 🔄 **RLHF Feedback Loop** | PR outcome tracking for continuous strategy improvement |
+| 🔄 **Human Feedback Loop** | PR outcome tracking for continuous feedback-driven strategy improvement |
 | 📈 **Full Observability** | Prometheus metrics, Grafana dashboards, Jaeger distributed tracing |
 | 🔐 **Multi-tenancy & Auth** | JWT-based authentication, role-based access control |
-| ⚡ **Auto-approve** | High-confidence, low-risk fixes can be merged without human review |
-| 📦 **Pattern Library** | Learned fix templates for recurring error classes (fast path, ≥85% success rate) |
+| ⚡ **Auto-approve** | High-confidence, low-risk, validated fixes can be auto-approved via multi-predicate safety gates |
+| 📦 **Pattern Library** | Learned fix templates for recurring error classes (fast path, configured threshold ≥85%) |
 
 ---
 
@@ -89,18 +90,30 @@ DARA is designed to handle **polyglot codebases** (Python, Go, TypeScript), inte
                         └─────────────────────────────────────────────────┘
 ```
 
-### Agent Roles
+### Component Roles & Architecture
 
+#### LLM Reasoning Agents
 | Agent | Responsibility |
 |---|---|
-| **Orchestrator** | Coordinates all 12 pipeline stages; handles escalation gates and auto-approve logic |
 | **DebuggerAgent** | Analyzes error context and produces a `RootCauseResult` with confidence score |
 | **FixerAgent** | Generates unified diff patches; supports security-constrained rewrites |
 | **ReviewerAgent** | Code quality review + security audit (Bandit/Semgrep); outputs `ReviewResult` |
+
+#### Strategy & Adaptation Subsystems
+| Subsystem | Responsibility |
+|---|---|
 | **StrategyEvaluator** | Selects the optimal fix strategy based on historical success rates |
 | **StrategyGenerator** | Proposes new fix strategies via LLM when no known pattern matches |
-| **StrategyMonitor** | Tracks live strategy performance for A/B evaluation |
-| **PatternMemory** | Caches successful fix templates; enables fast-path resolution for known errors |
+| **StrategyMonitor** | Tracks live strategy win rates and computes Wilson score confidence intervals |
+
+#### Deterministic Pipeline & Safety Subsystems
+| Subsystem | Responsibility |
+|---|---|
+| **Orchestrator** | Coordinates all 12 pipeline stages; enforces escalation gates and auto-approve logic |
+| **PatternMemory** | Caches successful fix templates in PostgreSQL for fast-path resolution (configured threshold ≥85%) |
+| **ValidationEngine** | Coordinates static analysis, AST linting, and sandbox test execution |
+| **SecurityAuditor** | Enforces Bandit and Semgrep rules with initial review + up to 2 regeneration retries (3 review attempts max) |
+| **BlastRadiusAnalyzer**| Performs Neo4j graph traversal to evaluate downstream service risk before merging |
 
 ---
 
@@ -244,35 +257,36 @@ DARA supports multiple LLM backends with automatic fallback:
 
 ## 🔄 Pipeline Stages
 
-DARA's Orchestrator runs a deterministic 12-stage pipeline for every error:
+DARA's Orchestrator coordinates 12 logical pipeline stages with internal validation and retry sub-stages:
 
 ```
 Stage 1  → Load error from PostgreSQL
-Stage 2  → Pattern library check (fast path if ≥85% historical success)
-Stage 3  → Build context bundle (semantic search + file content)
-Stage 4  → DebuggerAgent → RootCauseResult (with confidence score)
-Stage 5  → Escalation gate (confidence < 0.35 → Slack escalation)
+Stage 2  → Pattern library check (fast path when the configured threshold ≥85% is satisfied)
+Stage 3  → Build context bundle (semantic search + AST chunking + Git history)
+Stage 4  → DebuggerAgent → RootCauseResult (with model-reported confidence)
+Stage 5  → Escalation gate (confidence < 0.35 or human_escalation → Slack alert)
 Stage 6  → FixerAgent → unified diff patches
 Stage 6b → Blast Radius Analysis (Neo4j graph traversal)
-Stage 7  → Sandbox validation (Docker) + iterative self-healing (≤3 loops)
-Stage 7b → Static analysis (Ruff S*/E9* codes)
+Stage 7  → ValidationEngine
+             ├─ Step 7a: Static analysis (Ruff S*/E9* codes)
+             └─ Step 7b: Container sandbox execution (pytest) with self-healing (≤3 iterations)
 Stage 8  → ReviewerAgent + Security audit (Bandit + Semgrep)
-           └─ HIGH severity → FixerAgent security-retry (≤2 retries)
+             └─ HIGH severity → FixerAgent security-retry (≤2 retries, 3 review attempts max)
 Stage 9  → Persist fix to PostgreSQL
-Stage 10 → Auto-approve gate (high confidence + low risk + sandbox passed)
-Stage 11 → Slack notification
-Stage 12 → GitHub PR creation
+Stage 10 → Auto-approve decision gate (5-condition boolean predicate)
+Stage 11 → Output: GitHub PR creation
+Stage 12 → Output: Slack notification
 ```
 
 ### Auto-Approve Conditions
 
-A fix is automatically approved (no human review required) when **all** of the following are true:
+A fix is automatically approved when **all** of the following conditions are satisfied:
 
-- ✅ ReviewerAgent recommendation: `approve`
-- ✅ Fix confidence ≥ `AUTO_MERGE_CONFIDENCE_THRESHOLD` (default: 0.88)
+- ✅ Reviewer recommendation: `approve`
+- ✅ Retained model-reported confidence $\ge$ `AUTO_MERGE_CONFIDENCE_THRESHOLD` (default: 0.88)
 - ✅ Regression risk: `low`
-- ✅ Sandbox validation: passed
-- ✅ Docker sandbox tests: passed
+- ✅ Validation passed (zero blocking static analysis issues: `validation.passed == True`)
+- ✅ Container sandbox tests passed (`validation.sandbox_passed == True`)
 
 ### Escalation Triggers
 
@@ -328,7 +342,7 @@ GET /api/v1/errors/{error_id}/status
 GET /api/v1/fixes/{fix_id}
 ```
 
-#### Submit RLHF Feedback
+#### Submit Human Review Feedback
 
 ```http
 POST /api/v1/fixes/{fix_id}/feedback
@@ -370,7 +384,7 @@ DARA/
 │   ├── fixer.py                # Patch generation agent
 │   ├── reviewer.py             # Code review + security audit agent
 │   ├── memory.py               # Pattern memory (fix template library)
-│   ├── memory_consolidation.py # RLHF-driven memory distillation
+│   ├── memory_consolidation.py # Feedback-driven memory distillation
 │   ├── strategy_evaluator.py   # Strategy selection & A/B testing
 │   ├── strategy_generator.py   # LLM-based strategy proposal
 │   └── strategy_monitor.py     # Live strategy performance tracking
@@ -381,7 +395,7 @@ DARA/
 │   │   ├── admin.py            # Admin & management endpoints
 │   │   ├── auth.py             # JWT authentication
 │   │   ├── errors.py           # Error ingestion endpoints
-│   │   ├── fixes.py            # Fix management & RLHF feedback
+│   │   ├── fixes.py            # Fix management & review feedback
 │   │   ├── webhooks.py         # GitHub, Slack, OTel webhooks
 │   │   ├── health.py           # Health check
 │   │   └── metrics.py          # Prometheus scrape endpoint
@@ -391,50 +405,42 @@ DARA/
 ├── context/                    # Context retrieval & bundling
 │   ├── builder.py              # Assembles context bundle for agents
 │   └── retriever.py            # Semantic search via Qdrant
+├── graph/                      # Dependency & blast-radius analysis
+│   ├── topology.py             # Neo4j service graph manager
+│   ├── fault_propagation.py    # Cascading failure predictor
+│   └── blast_radius.py         # Blast radius risk calculator
 │
-├── graph/                      # Neo4j graph intelligence
-│   ├── blast_radius.py         # Cross-service impact analysis
-│   ├── fault_propagation.py    # Fault propagation modeling
-│   ├── topology.py             # Service dependency graph builder
-│   └── queries.py              # Cypher query library
+├── ingestion/                  # Multi-source error ingestion
+│   ├── normalizer.py           # Standardises error payloads across sources
+│   ├── deduplicator.py         # Fingerprint-based error deduplication
+│   └── otel_receiver.py        # OpenTelemetry gRPC / HTTP receiver
 │
-├── ingestion/                  # Error ingestion pipeline
-│   ├── classifier.py           # Error severity & type classification
-│   ├── normalizer.py           # Cross-source error normalization
-│   ├── deduplicator.py         # Duplicate detection & merging
-│   └── otel_receiver.py        # OpenTelemetry trace receiver
+├── monitoring/                 # Anomaly detection & metrics
+│   ├── anomaly_detector.py     # Statistical error rate anomaly detection
+│   └── metrics.py              # Prometheus metric definitions
 │
-├── monitoring/                 # Observability
-│   ├── metrics.py              # Prometheus counter/histogram definitions
-│   └── anomaly_detector.py     # Statistical anomaly detection
+├── output/                     # Notification & PR output channels
+│   ├── github_pr.py            # GitHub PR creation via App auth
+│   └── slack_notifier.py       # Interactive Slack block-kit messages
 │
-├── output/                     # External integrations
-│   ├── github_pr.py            # GitHub App PR creator
-│   └── slack_notifier.py       # Slack message sender
+├── patch/                      # Patch generation & application
+│   ├── applier.py              # Applies unified diffs safely in memory/temp
+│   └── git_committer.py        # Commits validated fixes to branches
 │
-├── patch/                      # Patch application utilities
+├── storage/                    # Database clients & models
+│   ├── models.py               # SQLAlchemy ORM models (Errors, Fixes, Runs)
+│   ├── postgres.py             # PostgreSQL async connection pool
+│   ├── redis_client.py         # Redis connection for caching & queues
+│   ├── qdrant_client.py        # Qdrant client for embedding storage
+│   └── neo4j_client.py         # Neo4j async driver wrapper
 │
-├── storage/                    # Database clients
-│   ├── postgres.py             # Async PostgreSQL (SQLAlchemy + asyncpg)
-│   ├── redis_client.py         # Redis (state, pub/sub, caching)
-│   ├── qdrant_client.py        # Qdrant vector DB client
-│   └── neo4j_client.py         # Neo4j graph DB client
+├── validation/                 # Fix validation & sandboxing
+│   ├── engine.py               # Multi-stage validation coordinator
+│   ├── sandbox_runner.py       # Docker container test execution
+│   ├── static_analyzer.py      # Ruff / py_compile syntax & lint checks
+│   ├── security_auditor.py     # Bandit / Semgrep security auditing
+│   └── test_runner.py          # Pytest execution in temporary directory
 │
-├── validation/                 # Fix validation layer
-│   ├── engine.py               # Validation orchestrator
-│   ├── sandbox_runner.py       # Docker sandbox test execution
-│   ├── security_auditor.py     # Bandit + Semgrep analysis
-│   ├── static_analyzer.py      # Ruff static analysis
-│   └── test_runner.py          # Test suite execution
-│
-├── config/                     # Settings & secrets
-│   └── settings.py             # Pydantic-settings configuration
-│
-├── migrations/                 # Alembic database migrations
-├── tests/                      # Test suite
-├── docker/                     # Docker infrastructure configs
-├── grafana/                    # Grafana dashboard provisioning
-├── prompts/                    # LLM prompt templates
 ├── scripts/                    # Utility & maintenance scripts
 ├── workers/                    # Celery background workers
 │
@@ -448,36 +454,39 @@ DARA/
 
 ---
 
-## 🧪 Testing
+## 🧪 Testing & Evaluation
 
-DARA includes a comprehensive test suite covering unit, integration, and end-to-end scenarios.
+DARA-v2 includes a comprehensive test suite and standardized evaluation harness.
+
+### Test Execution
 
 ```bash
-# Run all tests
-poetry run pytest
-
-# Run with verbose output
-poetry run pytest -v
+# Run full unit and integration test suite
+poetry run pytest tests/ -v --cov=.
 
 # Run a specific test file
-poetry run pytest tests/test_orchestrator.py
+poetry run pytest tests/test_agents_unit.py -v
 
-# Run with coverage report
-poetry run pytest --cov=. --cov-report=html
+# Run canonical 8-case benchmark harness
+poetry run python run_benchmarks.py --output metrics_results/benchmark_results.json --csv metrics_results/confidence_vs_outcome.csv
 
-# Run end-to-end smoke tests (requires running infrastructure)
+# Run live end-to-end smoke test (requires Docker + LLM API key)
 poetry run python run_e2e.py
-
-# Run benchmarks
-poetry run python run_benchmarks.py
 ```
 
-### Test Configuration
+### Test & Coverage Metrics
+- **Test Suite Results**: **371 passed, 2 skipped** (373 tests collected; 2 skipped require external live daemons).
+- **Statement Code Coverage**: **53.60%** (3,129 / 5,838 statements covered on core suite), satisfying the **50% project baseline** configured in `pyproject.toml` (`--cov-fail-under=50`).
+- **Async Test Framework**: `pytest-asyncio` in `auto` mode.
 
-Tests are configured in `pyproject.toml`:
-- Coverage threshold: **30%** (infrastructure-heavy files excluded)
-- Async mode: `auto`
-- E2E and context tests excluded by default (require live infrastructure)
+### Canonical Benchmark Evaluation Summary ($N = 8$)
+- **Defect Scenarios Evaluated**: 8 canonical bug fixtures (`evaluation/benchmark_harness.py`).
+- **Observed Outcomes**: 5 resolved (`fixed`), 3 escalated/blocked (1 security blocked, 1 blast radius escalated, 1 confidence gate blocked) $\to$ **62.5% resolved outcomes rate**.
+- **Strategy Agreement**: **100.0%** (8 / 8 strategy selections matched predefined benchmark ground truth).
+- **Auto-Approve Observation**: **0 observed false-positive auto-merges in 5 observed auto-approvals** across the 8-case sample (sample observation, not a universal guarantee).
+- **Latency Distinction**:
+  - **64.2 ms**: In-memory harness simulation latency (excluding network, LLM inference, and container startup).
+  - **1.8 s – 52.5 s**: Observed live execution latency range across recorded runs (including AST parsing, test execution, and neural LLM inference; not a universal performance guarantee).
 
 ---
 
@@ -563,7 +572,7 @@ poetry run ruff format .
 
 ## 📋 Roadmap
 
-- [ ] **Fine-tuning Export** — Export RLHF training data to MinIO for model fine-tuning (Phase 3 Week 19-20)
+- [ ] **Fine-tuning Export** — Export feedback training data to MinIO for model fine-tuning (Phase 3 Week 19-20)
 - [ ] **Multi-repo Support** — Single DARA instance managing multiple GitHub repositories
 - [ ] **PagerDuty Integration** — Automatic incident creation for critical escalations
 - [ ] **JIRA Integration** — Ticket creation and tracking for escalated bugs

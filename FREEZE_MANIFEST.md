@@ -3,7 +3,7 @@
 **Version**: `DARA-v2-FROZEN`  
 **Date**: August 29, 2026  
 **Status**: **FROZEN (Hardened & Validated)**  
-**Branch**: `harden/final-freeze`  
+**Branch**: `main`  
 
 ---
 
@@ -12,46 +12,50 @@
 DARA-v2 has completed its final hardening, validation, and verification cycle. The architecture, data models, validation loop, escalation triggers, evaluation benchmarks, and documentation are now formally frozen for research evaluation and technical defense.
 
 ### Key Metrics at Freeze
-- **Test Suite Pass Rate**: **100%** (371 / 371 passing tests across unit, integration, persistence, and security suites)
-- **Code Coverage**: **53.60%** (exceeds the 50% project threshold)
-- **Benchmark Resolution Rate**: **62.5%** (5 / 8 canonical defect fixtures)
-- **Benchmark Ground Truth Match**: **100.0%** (8 / 8 correct strategy selections)
-- **Auto-Approve False Positive Rate**: **0.0%** (0 insecure or broken fixes auto-merged)
+- **Test Suite Pass Rate**: **100% of runnable tests** (371 passed, 2 skipped due to external daemon requirements, 0 failed; 373 total collected)
+- **Code Coverage**: **53.60%** statement coverage (3,129 / 5,838 statements covered on core suite, exceeding the 50% project baseline in `pyproject.toml`)
+- **Benchmark Resolution Rate**: **62.5%** (5 / 8 canonical defect fixtures resolved in the deterministic evaluation harness)
+- **Benchmark Strategy Agreement**: **100.0%** (8 / 8 strategy selections agreed with predefined benchmark ground truth)
+- **Auto-Approve Observation**: **0 observed false-positive auto-merges in 5 observed auto-approvals** across the 8-case canonical benchmark (sample observation, not a statistical guarantee for production)
+- **Harness Simulation Latency**: **64.2 ms** (in-memory simulation latency, excluding network, LLM inference, and container cold-start overhead; observed live execution range across recorded runs: 1.8 s – 52.5 s)
+- **Security Review Limits**: Initial review + up to 2 regeneration retries (maximum 3 review attempts)
 
 ---
 
 ## 2. Inventory of Frozen Components
 
 ### 2.1. Active Core Modules
-| Module | Path | Description | Freeze Status |
+| Layer | Module Path | Description / Nature | Freeze Status |
 |---|---|---|---|
-| **Agents** | `agents/debugger.py` | LLM root cause analysis (temperature 0.1) | FROZEN |
+| **LLM Reasoning Agents** | `agents/debugger.py` | LLM root cause analysis (temperature 0.1) | FROZEN |
 | | `agents/fixer.py` | Unified diff patch generation & security rewrite | FROZEN |
-| | `agents/reviewer.py` | Bandit/Semgrep pre-check + quality review | FROZEN |
-| | `agents/orchestrator.py` | Deterministic 12-stage pipeline coordinator | FROZEN |
-| | `agents/memory.py` | Fast-path template pattern lookup | FROZEN |
+| | `agents/reviewer.py` | Code quality review + security pre-filter | FROZEN |
+| **Strategy & Adaptation** | `agents/strategy_evaluator.py` | Multi-strategy evaluation & feedback-driven routing | FROZEN |
+| | `agents/strategy_generator.py` | Dynamic strategy generation | FROZEN |
+| | `agents/strategy_monitor.py` | Live strategy win-rate tracking | FROZEN |
+| | `agents/memory.py` | Fast-path template pattern lookup (PostgreSQL) | FROZEN |
 | | `agents/memory_consolidation.py` | Offline batch pattern graph consolidation | FROZEN |
-| | `agents/strategy_evaluator.py` | Multi-strategy evaluation & RLHF routing | FROZEN |
-| **Context** | `context/ast_chunker.py` | Tree-sitter AST syntax chunking | FROZEN |
+| **Pipeline & Context** | `agents/orchestrator.py` | Coordinates 12 logical pipeline stages with internal validation/retry sub-stages | FROZEN |
+| | `context/ast_chunker.py` | Tree-sitter AST syntax chunking | FROZEN |
 | | `context/git_analyzer.py` | Git commit history and blame extraction | FROZEN |
 | | `context/retriever.py` | Qdrant semantic vector search | FROZEN |
 | | `context/builder.py` | ContextBundle assembly within token budgets | FROZEN |
 | | `context/cross_service.py` | Cross-service contextual graph aggregator | FROZEN |
 | | `context/blame_attribution.py` | Blame author and commit attribution engine | FROZEN |
-| **Validation** | `validation/engine.py` | Orchestrates static analysis & sandbox loop | FROZEN |
+| **Validation Subsystems** | `validation/engine.py` | Orchestrates static analysis & sandbox loop | FROZEN |
 | | `validation/sandbox_runner.py` | Docker container test execution (≤3 self-healing) | FROZEN |
 | | `validation/test_runner.py` | Ephemeral file-system pytest runner | FROZEN |
 | | `validation/static_analyzer.py` | Ruff (E9, S) linter & py_compile syntax check | FROZEN |
 | | `validation/security_auditor.py` | Bandit AST scan + Semgrep rules | FROZEN |
-| **Graph** | `graph/blast_radius.py` | Neo4j service dependency risk analyzer | FROZEN |
+| **Graph Subsystems** | `graph/blast_radius.py` | Neo4j service dependency risk analyzer | FROZEN |
 | | `graph/fault_propagation.py` | Fault propagation path predictor | FROZEN |
 | | `graph/topology.py` | Service topology manager | FROZEN |
-| **Storage** | `storage/models.py` | SQLAlchemy ORM data models | FROZEN |
+| **Storage Subsystems** | `storage/models.py` | SQLAlchemy ORM data models | FROZEN |
 | | `storage/postgres.py` | Async PostgreSQL / TimescaleDB client | FROZEN |
 | | `storage/redis_client.py` | Redis caching & rate limiter | FROZEN |
 | | `storage/qdrant_client.py` | Qdrant vector database client | FROZEN |
 | | `storage/neo4j_client.py` | Neo4j graph database client | FROZEN |
-| **Evaluation** | `evaluation/benchmark_harness.py` | Standardized evaluation harness & telemetry | FROZEN |
+| **Evaluation Infrastructure** | `evaluation/benchmark_harness.py` | Standardized evaluation harness & telemetry | FROZEN |
 | | `run_benchmarks.py` | CLI benchmark & evaluation tool | FROZEN |
 
 ### 2.2. Removed Obsolete & Dead Scaffolding
@@ -64,14 +68,14 @@ DARA-v2 has completed its final hardening, validation, and verification cycle. T
 
 ---
 
-## 3. What Was Broken & Fixed
+## 3. Implemented Hardening Measures
 
-1. **TestRunner Patch Application**: Naive dictionary checking failed when unified diffs were passed. Fixed with a robust line-based hunk and patch applicator supporting both `PatchFile` objects and unified diff strings.
-2. **Prompt NoneType Crash in DebuggerAgent**: Coalesced `None` commit values to prevent `TypeError` during string substitution.
-3. **Windows CLI Encoding**: Replaced unicode symbols in benchmark tools with standard ASCII characters to prevent `charmap` codec exceptions on Windows cp1252 consoles.
-4. **Poetry 2.x Schema Deprecation**: Restructured `pyproject.toml` dependency groups and locked `poetry.lock`.
+1. **Docker Sandbox Containment**: Hardened `SandboxRunner` with `network_mode="none"`, `cap_drop=["ALL"]`, `security_opt=["no-new-privileges"]`, and non-root execution (`user="1000:1000"`).
+2. **Deterministic Context Token Budgeting**: Implemented strict token allocation caps in `ContextBuilder` (`MAX_STACK_TRACE_TOKENS = 1500`, `MAX_RELATED_CODE_TOKENS = 3000`, `MAX_COMMITS_TOKENS = 1500`) to guarantee execution within context boundaries.
+3. **Multi-Predicate Auto-Approve Gate**: Formalized 5-stage boolean gating predicate requiring:
+   $$\text{AutoApprove} = (\text{review.overall\_recommendation} == \text{"approve"}) \land (\text{fix.confidence\_retained} \ge 0.88) \land (\text{fix.regression\_risk} == \text{"low"}) \land \text{validation.passed} \land \text{validation.sandbox\_passed}$$
+4. **Bandit & Semgrep Security Gate**: Hardened static security auditing in `SecurityAuditor`, intercepting dangerous AST patterns (eval, exec, raw SQL string interpolation, subprocess shell execution).
 5. **Reliability Metrics Persistence**: Implemented database schema migration `005_reliability_metrics` and wired persistence of `sandbox_iterations`, `security_retries`, and structured `escalation_trigger` across all pipeline exit paths.
-6. **Ablation Experimentation Switches**: Added first-class configuration switches in `config/settings.py` for Pattern Memory, Semantic Retrieval, Self-Healing, Security Gate, and Reviewer Gate.
 
 ---
 
@@ -79,7 +83,7 @@ DARA-v2 has completed its final hardening, validation, and verification cycle. T
 
 ### What Was Actually Measured
 - **Execution Reliability**: 100% of pipeline runs across the 8 benchmark cases completed cleanly and persisted structured telemetry without crashes.
-- **Security Interception**: Injected SQL vulnerabilities were intercepted and blocked with 100% precision by `SecurityAuditor`.
+- **Security Interception**: The canonical SQL-injection fixture was blocked by the security gate (intercepted by `SecurityAuditor`).
 - **Blast Radius Escalation**: High-dependency multi-service mutations were intercepted and escalated with `critical_blast_radius`.
 - **Unit & Integration Suite**: 371 test cases verified across all components.
 

@@ -1,10 +1,18 @@
 # DARA-v2 Empirical Failure Modes & Mitigations
 
-This document outlines the four primary failure modes identified in autonomous multi-agent software repair, how DARA-v2 defends against them, and the remaining research boundaries.
+This document outlines the four primary failure modes identified in autonomous multi-agent software repair, how DARA-v2 defends against them, and their empirical verification status across the research artifact.
+
+### Evidence Classification Taxonomy
+- **OBSERVED / REPRODUCED**: Directly observed during empirical execution or unit/integration testing.
+- **MITIGATED & SUPPORTED BY PRELIMINARY EVIDENCE**: A concrete architectural defense is implemented, active in the code, and validated in test/benchmark scenarios.
+- **HYPOTHESIZED**: A known theoretical limitation or domain-shift risk in LLM/retrieval systems; not yet subjected to an exhaustive empirical stress test.
+- **FUTURE WORK**: Unresolved research challenge requiring longitudinal or large-scale multi-repository evaluation.
 
 ---
 
 ## Failure Mode 1: Uncalibrated Confidence (Overconfidence on Broken Fixes)
+
+- **Evidence Status**: **MITIGATED & SUPPORTED BY PRELIMINARY EVIDENCE**
 
 ### 1. Description & Root Cause
 Neural language models trained on next-token prediction frequently output high self-reported confidence scores (e.g. `confidence: 0.95`) even when proposing incorrect, hallucinated, or semantically inverted logic. This occurs because token generation fluency does not correlate directly with computational correctness.
@@ -25,6 +33,8 @@ An uncalibrated confidence score can cause an autonomous system to bypass human 
 
 ## Failure Mode 2: Outcome-Only Semantic Verification (Test Suite Blindspots)
 
+- **Evidence Status**: **MITIGATED & SUPPORTED BY PRELIMINARY EVIDENCE (Security/Blast Gating)**; **FUTURE WORK (General Semantic Correctness Beyond Test Suites)**
+
 ### 1. Description & Root Cause
 Software test suites often have incomplete branch coverage, heavy mocking, or assert-free execution paths. A patch may pass existing tests while introducing subtle semantic regressions in unexercised execution paths.
 
@@ -39,10 +49,13 @@ A candidate fix passes sandbox pytest execution (`validation.passed = True`) and
 ### 4. Benchmark Fixture
 - Benchmark Case `BM-005` (SQL Injection): Tests pass, but `SecurityAuditor` intercepts and blocks the fix with `security_blocked`.
 - Benchmark Case `BM-006` (Connection Pool): Tests pass, but `BlastRadiusAnalyzer` triggers `critical_blast_radius`.
+- *Note*: Blocking by security or blast-radius gates demonstrates defensive interception, but does not constitute an experimental demonstration of semantic incorrectness in general business logic.
 
 ---
 
 ## Failure Mode 3: Retrieval Degradation Out-of-Domain
+
+- **Evidence Status**: **HYPOTHESIZED (Domain Shift Risk) & MITIGATED VIA HYBRID CONTEXT**; **FUTURE WORK (Empirical Polyglot Benchmarking)**
 
 ### 1. Description & Root Cause
 Dense vector retrieval (Qdrant semantic search) relies on embedding similarity. In unindexed repositories, newly introduced frameworks, or polyglot boundaries (e.g. Python calling Rust or C extensions), semantic similarity fails to retrieve the correct call-site context.
@@ -59,6 +72,8 @@ Dense vector retrieval (Qdrant semantic search) relies on embedding similarity. 
 
 ## Failure Mode 4: Pattern-Library Staleness
 
+- **Evidence Status**: **ARCHITECTURAL MITIGATION & FUTURE EMPIRICAL BENCHMARKING**
+
 ### 1. Description & Root Cause
 Historical fix templates stored in `PatternMemory` (from prior successful resolutions) become stale when underlying libraries are upgraded, function signatures change, or APIs are deprecated.
 
@@ -70,5 +85,6 @@ Historical fix templates stored in `PatternMemory` (from prior successful resolu
 - **Validation Engine Interception**: Even if a template is matched, any applied patch must pass compilation (`py_compile`) and test execution. If it fails, the pipeline discards the template and falls back to dynamic `DebuggerAgent` $\to$ `FixerAgent` generation.
 - **Strategy Monitor Feedback**: `StrategyMonitor` continuously computes live win rates and automatically demotes underperforming templates.
 
-### 4. Benchmark Fixture
-- Benchmark Case `BM-008` (`TypeError` with deprecated parameter): Verifies detection and fallback handling for stale patterns.
+### 4. Benchmark Scenario & Verification Scope
+- Benchmark Case `BM-008` (`TypeError` with deprecated parameter): Exercises resolution of a deprecated parameter invocation.
+- *Verification Scope*: Component-level fallback mechanics are verified in unit tests; end-to-end evaluation of the full template-invalidation lifecycle (live PatternMemory match $\to$ stale template failure in sandbox $\to$ automatic neural fallback) is an architectural mitigation with multi-epoch benchmarking designated as future work.

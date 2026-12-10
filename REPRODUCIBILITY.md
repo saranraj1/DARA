@@ -32,8 +32,11 @@ poetry install --all-extras
 
 ### 2.2. Configure Environment Variables
 ```bash
-# Copy example configuration
+# POSIX (Linux / macOS / WSL / Git Bash):
 cp .env.example .env
+
+# Windows PowerShell:
+Copy-Item .env.example .env
 ```
 For standalone and unit test evaluation, mock credentials are automatically used. For live LLM execution, set:
 ```env
@@ -51,29 +54,60 @@ poetry run python -m alembic upgrade head
 
 ---
 
-## 3. Reproduction Commands
+## 3. Reproduction Modes & Commands
 
-### 3.1. Run the Full Test Suite
-Executes all 371 unit, integration, security, and persistence tests:
+DARA-v2 supports four distinct execution and evaluation modes:
+
+### Mode 1: Local Test Mode (Unit, Integration & Static Suites)
+Executes the comprehensive pytest suite verifying agent schemas, AST chunking, validation gates, security rules, and ORM persistence:
 ```bash
 poetry run pytest tests/ -v --cov=.
 ```
 **Expected Output**:
-- `371 passed, 2 skipped`
-- Code coverage $\ge 53\%$
+- `371 passed, 2 skipped` (373 tests total collected; 2 skipped require external live daemons)
+- Statement code coverage: **53.60%** (3,129 / 5,838 statements covered on core suite, exceeding the 50% project baseline in `pyproject.toml`)
 
-### 3.2. Run the Evaluation Benchmark Suite
-Executes the standardized 8-case benchmark suite and exports machine-readable telemetry:
+### Mode 2: Deterministic Benchmark Mode (Canonical 8-Case Evaluation)
+Executes the standardized 8-case benchmark harness and exports structured JSON and CSV telemetry:
 ```bash
 poetry run python run_benchmarks.py --output metrics_results/benchmark_results.json --csv metrics_results/confidence_vs_outcome.csv
 ```
 **Expected Output**:
 - Subsystem smoke benchmarks: B1–B6 `PASS`
-- Benchmark evaluation: 8 cases executed
-- Summary metrics printed to stdout
+- Benchmark evaluation: 8 canonical defect scenarios executed
+- Observed outcomes: 5 resolved, 3 escalated/blocked (62.5% resolution rate)
+- Strategy agreement with ground truth: 8/8 (100.0%)
+- Auto-approve observation: 0 observed false-positive auto-merges in 5 observed auto-approvals
+- In-memory harness simulation latency: **64.2 ms** (excluding external network/LLM overhead)
 - Generated files: `metrics_results/benchmark_results.json` and `metrics_results/confidence_vs_outcome.csv`
 
-### 3.3. Run Ablation Experiments
+### Mode 3: Live Orchestrator Mode (End-to-End Execution)
+Executes the live end-to-end ingestion $\to$ diagnosis $\to$ patch generation $\to$ validation $\to$ review lifecycle on a sample error using live LLM inference and Docker sandbox:
+```bash
+# Requires GROQ_API_KEY or GOOGLE_API_KEY in .env and running infrastructure
+poetry run python run_e2e.py
+```
+**Observed Live Latency Range**: 1.8 s – 52.5 s across recorded live test executions (observed empirical range depending on LLM API response time and container spin-up; not a universal performance guarantee).
+
+### Mode 4: Demonstration UI Mode (HITL Admin Console)
+Launches the human-in-the-loop React/Vite administration console located in `artisan-admin/`:
+```bash
+# Terminal 1: FastAPI Backend
+poetry run uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+# Terminal 2: React Dashboard
+cd artisan-admin
+npm run dev
+```
+**Access Points**:
+- Frontend UI: `http://localhost:8082` (or `http://localhost:5173`)
+- Backend Health: `http://localhost:8000/health`
+- Swagger API Docs: `http://localhost:8000/docs`
+
+---
+
+## 4. Ablation Experiment Reproduction
+
 You can evaluate DARA under various component ablations by overriding environment flags:
 
 ```bash
@@ -85,21 +119,22 @@ ENABLE_SELF_HEALING=false poetry run python run_benchmarks.py
 
 # Example 3: Disable Security Static Analysis (measure raw LLM security)
 ENABLE_SECURITY_VALIDATION=false poetry run python run_benchmarks.py
-```
 
-### 3.4. Run the End-to-End Smoke Pipeline
-Executes the live end-to-end ingestion $\to$ diagnosis $\to$ patch generation $\to$ validation $\to$ review lifecycle on a sample error:
-```bash
-poetry run python run_e2e.py
+# Example 4: Disable Semantic Retrieval (local AST/Git context only)
+ENABLE_SEMANTIC_RETRIEVAL=false poetry run python run_benchmarks.py
+
+# Example 5: Disable Reviewer Gate
+ENABLE_REVIEWER_GATE=false poetry run python run_benchmarks.py
 ```
 
 ---
 
-## 4. Troubleshooting & Known Environment Caveats
+## 5. Troubleshooting & Known Environment Caveats
 
 1. **Windows Console Encoding**:
    - On Windows PowerShell with code page 1252, all benchmark CLI outputs use clean ASCII markers (`[OK]`, `[PASS]`, `*`) to avoid `charmap` codec encoding errors.
-2. **Docker Daemon Access in Non-Elevated Shells**:
+2. **Docker Daemon Fallback**:
    - If Docker is stopped or unavailable, `SandboxRunner` automatically falls back to the file-system based `TestRunner` without crashing.
-3. **Poetry 2.x Schema**:
+3. **Poetry Dependency Isolation**:
    - `pyproject.toml` uses standard `[tool.poetry.group.dev.dependencies]` for compatibility with Poetry 1.x and 2.x.
+
