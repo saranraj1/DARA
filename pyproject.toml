@@ -93,7 +93,7 @@ scipy = ">=1.13.0"                    # Fisher exact test for A/B evaluation
 [tool.poetry.extras]
 gpu = ["torch"]   # Install with: poetry install --extras gpu
 
-[tool.poetry.dev-dependencies]
+[tool.poetry.group.dev.dependencies]
 pytest = ">=8.0.0"
 pytest-asyncio = ">=0.23.0"
 pytest-cov = ">=5.0.0"

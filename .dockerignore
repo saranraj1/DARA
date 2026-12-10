@@ -1,0 +1,45 @@
+# Git & local tooling
+.git
+.gitignore
+.github
+.gstack
+.titan
+agents/.titan
+
+# Python virtualenvs, caches & build artifacts
+.venv
+venv
+__pycache__
+*.py[cod]
+*$py.class
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+coverage.xml
+htmlcov
+*.egg-info
+dist
+build
+
+# Node & UI build outputs
+artisan-admin/node_modules
+artisan-admin/dist
+node_modules
+
+# Secrets & local credentials (never bake into image layers)
+.env
+.env.*
+!.env.example
+config/*.pem
+*.pem
+*.key
+
+# Local logs, exports & scratch artifacts
+logs
+exports
+metrics_results
+tests
+docs
+*.md
+!README.md

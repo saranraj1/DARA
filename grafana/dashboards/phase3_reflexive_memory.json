@@ -42,7 +42,7 @@
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "orientation": "auto", "textMode": "auto", "colorMode": "background"},
       "title": "Strategy Failure Rate",
       "type": "stat",
-      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(rate(dara_strategy_failures_total[5m])) / sum(rate(dara_fixes_generated_total[5m]))", "legendFormat": "Failure Rate", "refId": "A"}]
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum(rate(dara_strategy_failures_total[5m])) / clamp_min(sum(rate(dara_fixes_generated_total[5m])), 1e-9)", "legendFormat": "Failure Rate", "refId": "A"}]
     },
     {
       "datasource": {"type": "prometheus", "uid": "prometheus"},

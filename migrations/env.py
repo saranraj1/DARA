@@ -11,6 +11,7 @@ from sqlalchemy import engine_from_config, pool
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import importlib.util  # noqa: E402
+
 from config.settings import get_settings  # noqa: E402
 
 settings = get_settings()
@@ -28,6 +29,8 @@ _models_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "storage
 _spec = importlib.util.spec_from_file_location("storage_models_alembic", _models_path)
 assert _spec and _spec.loader
 _models_mod = importlib.util.module_from_spec(_spec)
+# Register in sys.modules before exec_module so SQLAlchemy resolves `from __future__ import annotations`
+sys.modules[_models_mod.__name__] = _models_mod
 _spec.loader.exec_module(_models_mod)
 target_metadata = _models_mod.Base.metadata
 

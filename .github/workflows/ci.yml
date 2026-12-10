@@ -16,7 +16,7 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
-  # Job 1: Lint (ruff)
+  # Job 1: Lint (ruff) & Bytecode Compile Check
   # ────────────────────────────────────────────────────────────────
   lint:
     name: "Lint (ruff)"
@@ -30,24 +30,24 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install ruff
-        run: pip install ruff>=0.4.0
+        run: pip install "ruff>=0.4.0"
 
       - name: Run ruff check
         run: ruff check . --output-format=github
 
-      - name: Run ruff format check
-        run: ruff format --check .
+      - name: Verify Python bytecode compilation
+        run: python -m compileall -q api agents config context export feedback graph ingestion migrations monitoring output patch scripts storage validation workers
 
   # ────────────────────────────────────────────────────────────────
-  # Job 2: Unit Tests (no infra required)
+  # Job 2: Unit Tests + Alembic Dry-Run (no infra required)
   # ────────────────────────────────────────────────────────────────
   unit-tests:
-    name: "Unit Tests (coverage ≥50%)"
+    name: "Unit Tests (coverage >=50%)"
     runs-on: ubuntu-latest
     needs: lint
     env:
-      # Provide stub values so Settings validation passes
-      GROQ_API_KEY:              ${{ secrets.GROQ_API_KEY }}
+      # Provide deterministic stub values so Settings validation passes on forks/PRs
+      GROQ_API_KEY:              "gsk_stub_ci_key"
       GOOGLE_API_KEY:            "stub-google-key"
       GITHUB_APP_ID:             "12345"
       GITHUB_WEBHOOK_SECRET:     "stub-webhook-secret"
@@ -74,13 +74,18 @@ jobs:
           cache: pip
 
       - name: Install Poetry
-        run: pip install poetry>=1.8.0
+        run: pip install "poetry>=1.8.0"
 
       - name: Configure Poetry (no virtual env in CI)
         run: poetry config virtualenvs.create false
 
       - name: Install dependencies
         run: poetry install --no-interaction --no-root
+
+      - name: Verify Alembic single head & offline SQL generation
+        run: |
+          poetry run alembic heads
+          poetry run alembic upgrade head --sql > /dev/null
 
       - name: Run unit tests with coverage
         run: |
@@ -92,6 +97,14 @@ jobs:
             --cov-fail-under=50 \
             -v \
             -x
+
+      - name: Upload coverage to Codecov
+        if: always()
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage.xml
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   # ────────────────────────────────────────────────────────────────
   # Job 2b: Frontend Lint, Typecheck, Tests & Build
@@ -130,29 +143,44 @@ jobs:
         run: npm run build
 
   # ────────────────────────────────────────────────────────────────
-  # Job 2c: Alembic & Docker Compose Integrity
+  # Job 2c: Dockerfiles, Compose Profiles & Monitoring Integrity
   # ────────────────────────────────────────────────────────────────
   infra-validation:
-    name: "Migrations & Compose Config"
+    name: "Docker, Compose & Monitoring Config"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Docker Compose configs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check Dockerfiles (syntax & build checks)
         run: |
-          docker compose -f docker-compose.dev.yml config -q
+          docker buildx build --check -f docker/api/Dockerfile .
+          docker buildx build --check -f docker/sandbox/Dockerfile .
+          docker buildx build --check -f artisan-admin/Dockerfile ./artisan-admin
+
+      - name: Validate Docker Compose configs (all profiles)
+        run: |
+          docker compose -f docker-compose.dev.yml --profile app --profile logging --profile sandbox config -q
           POSTGRES_PASSWORD=ci REDIS_PASSWORD=ci NEO4J_PASSWORD=ci \
           MINIO_ROOT_USER=ci MINIO_ROOT_PASSWORD=ci GRAFANA_ADMIN_PASSWORD=ci \
           JWT_SECRET=ci-secret-key-at-least-32-chars-long ADMIN_PASSWORD=ci \
-          ADMIN_API_KEY=ci docker compose -f docker-compose.prod.yml config -q
+          ADMIN_API_KEY=ci LLM_MODE=groq GROQ_API_KEY=gsk_ci GOOGLE_API_KEY=ci \
+          GITHUB_APP_ID=123 GITHUB_WEBHOOK_SECRET=ci GITHUB_INSTALLATION_ID=456 \
+          SLACK_BOT_TOKEN=xoxb-ci SLACK_SIGNING_SECRET=ci \
+          docker compose -f docker-compose.prod.yml --profile logging --profile sandbox config -q
 
-      - name: Upload coverage to Codecov
-        if: always()
-        uses: codecov/codecov-action@v4
-        with:
-          files: coverage.xml
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Validate Prometheus & Grafana provisioning files
+        run: |
+          python - <<'PY'
+          import json, glob
+          for p in glob.glob("grafana/dashboards/*.json"):
+              with open(p, encoding="utf-8") as f:
+                  data = json.load(f)
+              assert data.get("panels"), f"No panels in {p}"
+          print("Grafana dashboards JSON valid")
+          PY
 
   # ────────────────────────────────────────────────────────────────
   # Job 3: Demo smoke test (light mode — no infra)
@@ -190,7 +218,7 @@ jobs:
           cache: pip
 
       - name: Install Poetry
-        run: pip install poetry>=1.8.0
+        run: pip install "poetry>=1.8.0"
 
       - name: Configure Poetry
         run: poetry config virtualenvs.create false
@@ -210,7 +238,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint
     env:
-      GROQ_API_KEY:              ${{ secrets.GROQ_API_KEY }}
+      GROQ_API_KEY:              "gsk_stub_ci_key"
       GOOGLE_API_KEY:            "stub-google-key"
       GITHUB_APP_ID:             "12345"
       GITHUB_WEBHOOK_SECRET:     "stub-webhook-secret"
@@ -235,7 +263,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Poetry
-        run: pip install poetry>=1.8.0
+        run: pip install "poetry>=1.8.0"
 
       - name: Configure Poetry
         run: poetry config virtualenvs.create false

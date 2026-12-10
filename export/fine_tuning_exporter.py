@@ -163,6 +163,11 @@ class FineTuningExporter:
         try:
             minio_path = await self._write_to_minio(triples, run_id)
             status = "completed"
+            try:
+                from monitoring.metrics import fine_tuning_triples
+                fine_tuning_triples.inc(len(triples))
+            except Exception:
+                pass
         except Exception as e:
             logger.warning("FineTuningExporter: MinIO write failed: %s", e)
             error_msg = str(e)[:500]

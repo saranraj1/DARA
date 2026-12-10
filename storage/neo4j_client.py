@@ -455,7 +455,14 @@ class Neo4jClient:
             from graph.queries import GET_GRAPH_STATS_SIMPLE
             rows = await self.execute_query(GET_GRAPH_STATS_SIMPLE)
             if rows:
-                return rows[0]
+                stats = rows[0]
+                try:
+                    from monitoring.metrics import memory_graph_nodes
+                    for node_type, count in stats.items():
+                        memory_graph_nodes.labels(node_type=str(node_type)).set(float(count or 0))
+                except Exception:
+                    pass
+                return stats
         except Exception as e:
             logger.warning("Neo4j get_graph_stats failed: %s", e)
         return {

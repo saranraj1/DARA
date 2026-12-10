@@ -74,7 +74,7 @@ services:
       QDRANT__SERVICE__GRPC_PORT: 6334
       QDRANT__LOG_LEVEL: INFO
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:6333/healthz || exit 1"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'healthz check passed' <&3"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -89,9 +89,9 @@ services:
       NEO4J_AUTH: neo4j/dara_dev
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
-      NEO4J_dbms_memory_heap_initial__size: 512m
-      NEO4J_dbms_memory_heap_max__size: 1G
-      NEO4J_dbms_memory_pagecache_size: 512m
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512m
     ports:
       - "7474:7474"
       - "7687:7687"
@@ -99,11 +99,11 @@ services:
       - neo4j_data:/data
       - neo4j_logs:/logs
     healthcheck:
-      test: ["CMD-SHELL", "wget -O /dev/null -q http://localhost:7474 || exit 1"]
+      test: ["CMD-SHELL", "wget -O /dev/null -q http://127.0.0.1:7474 || exit 1"]
       interval: 15s
       timeout: 10s
-      retries: 5
-      start_period: 30s
+      retries: 10
+      start_period: 120s
 
   # ── Elasticsearch OSS 7.10 ──────────────────────────────────
   # OPTIONAL: Only starts with --profile logging
@@ -243,6 +243,34 @@ services:
       timeout: 5s
       retries: 3
 
+  # ── DARA Alembic Database Migrations ───────────────────────
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    container_name: dara_migrate
+    profiles: ["app"]
+    restart: "no"
+    <<: *default-logging
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: development
+      POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
+      LLM_MODE: ${LLM_MODE:-local}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-12345}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # ── DARA FastAPI Backend ──────────────────────────────────
   api:
     build:
@@ -252,6 +280,9 @@ services:
     profiles: ["app"]
     <<: [*restart-policy, *default-logging]
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       ENVIRONMENT: development
       POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
@@ -264,6 +295,14 @@ services:
       MINIO_ROOT_USER: dara
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      LLM_MODE: ${LLM_MODE:-local}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-12345}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
     ports:
       - "8000:8000"
     volumes:
@@ -273,6 +312,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
       interval: 15s
@@ -288,6 +329,9 @@ services:
     profiles: ["app"]
     <<: [*restart-policy, *default-logging]
     command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--loglevel=info"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       ENVIRONMENT: development
       POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
@@ -300,6 +344,14 @@ services:
       MINIO_ROOT_USER: dara
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      LLM_MODE: ${LLM_MODE:-local}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-12345}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
     volumes:
       - repo_mirrors:/var/lib/dara/repos
     depends_on:
@@ -307,6 +359,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A workers.main inspect ping -d celery@$$HOSTNAME --timeout 5 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   # ── DARA Celery Beat Scheduler ────────────────────────────
   celery_beat:
@@ -317,13 +377,36 @@ services:
     profiles: ["app"]
     <<: [*restart-policy, *default-logging]
     command: ["celery", "-A", "workers.main", "beat", "--loglevel=info"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       ENVIRONMENT: development
       POSTGRES_URL: postgresql+asyncpg://dara:dara_dev@postgres:5432/dara
       REDIS_URL: redis://:dara_dev@redis:6379/0
+      LLM_MODE: ${LLM_MODE:-local}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-12345}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
     depends_on:
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # ── DARA Isolated Test Sandbox Image Builder ───────────────
+  sandbox:
+    image: dara-sandbox:latest
+    build:
+      context: .
+      dockerfile: docker/sandbox/Dockerfile
+    profiles: ["sandbox"]
+    restart: "no"
+    command: ["python", "-c", "print('dara-sandbox ready')"]
 
   # ── DARA Admin Frontend ───────────────────────────────────
   artisan-admin:
