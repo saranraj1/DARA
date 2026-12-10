@@ -19,3 +19,7 @@
 ## ADR-005: Defensive `ReviewResult.issues` Coercion
 - **Context:** Live `openai/gpt-oss-120b` `ReviewerAgent` responses emitted structured `{"type": ..., "description": ...}` dicts inside `issues`, failing strict `list[str]` validation.
 - **Decision:** Added `@field_validator("issues", mode="before")` on `ReviewResult` (`api/models/agent_schemas.py`) and string normalization in `agents/reviewer.py`.
+
+## ADR-006: Stage 12 PR Validation Gate & Stale-JWT Guard
+- **Context:** Stage 12 (`agents/orchestrator.py`) previously checked only `review.overall_recommendation` and could open a GitHub PR / reset `fix.outcome` when `validation.passed=False`; `Orchestrator` also omitted `await` on `self._github._get_token()`; `output/github_pr.py` failed on new-file diffs and `422` existing open PRs; and `artisan-admin` `isAuthenticated()` rendered an empty shell and fired 401 calls for stale expired localStorage JWTs.
+- **Decision:** Required `bool(validation.passed)` in `should_create_pr`, awaited `_get_token()`, handled `file_exists=False`/`-p0`/`patch`/existing-`422`-PR reuse in `GitHubPRCreator`, and added local JWT `exp` validation to `isAuthenticated()`.

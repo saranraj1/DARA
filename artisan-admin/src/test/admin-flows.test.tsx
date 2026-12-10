@@ -5,7 +5,7 @@ import Login from "@/pages/Login";
 import Fixes from "@/pages/Fixes";
 import Errors from "@/pages/Errors";
 import Dashboard from "@/pages/Dashboard";
-import { api, clearAuthSession, setAuthSession } from "@/lib/api";
+import { api, clearAuthSession, isAuthenticated, setAuthSession } from "@/lib/api";
 
 // Silence Recharts ResizeObserver noise in jsdom
 class ResizeObserverStub {
@@ -170,5 +170,36 @@ describe("artisan-admin workflows", () => {
     await waitFor(() => {
       expect(analyseSpy).toHaveBeenCalledWith("33333333-3333-3333-3333-333333333333");
     });
+  });
+
+  it("clears expired JWT session cleanly before mounting dashboard shell", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    });
+
+    const expiredPayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const expiredJwt = `eyJhbGciOiJIUzI1NiJ9.${expiredPayload}.sig`;
+
+    setAuthSession({
+      access_token: expiredJwt,
+      refresh_token: expiredJwt,
+      username: "admin",
+      org_id: "default",
+      role: "admin",
+    });
+
+    expect(store.get("dara.access_token")).toBe(expiredJwt);
+    expect(isAuthenticated()).toBe(false);
+    expect(store.get("dara.access_token")).toBeUndefined();
   });
 });

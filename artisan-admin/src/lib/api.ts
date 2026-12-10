@@ -153,9 +153,32 @@ export function getAuthSession(): { accessToken: string | null; refreshToken: st
   }
 }
 
+function _isJwtExpired(token: string | null): boolean {
+  if (!token) return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp === "number") {
+      return payload.exp * 1000 <= Date.now();
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isAuthenticated(): boolean {
-  const { accessToken } = getAuthSession();
-  return Boolean(accessToken || EXPLICIT_ADMIN_TOKEN);
+  if (EXPLICIT_ADMIN_TOKEN) return true;
+  const { accessToken, refreshToken } = getAuthSession();
+  if (!accessToken) return false;
+  if (_isJwtExpired(accessToken) && (!refreshToken || _isJwtExpired(refreshToken))) {
+    clearAuthSession();
+    return false;
+  }
+  return true;
 }
 
 export function setAuthSession(data: {

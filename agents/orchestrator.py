@@ -33,6 +33,7 @@ Decisions:
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from dataclasses import dataclass, field
@@ -248,7 +249,8 @@ class Orchestrator:
             and (has_mirror or policy is not None)
             and workspace_mgr._fallback_local in (None, Path("."))
         ):
-            token = self._github._get_token() if hasattr(self._github, "_get_token") else None
+            maybe_tok = self._github._get_token() if hasattr(self._github, "_get_token") else None
+            token = await maybe_tok if inspect.isawaitable(maybe_tok) else maybe_tok
             # Only attempt remote bare clone when a mirror already exists or a token is present
             if has_mirror or token:
                 try:
@@ -634,10 +636,14 @@ class Orchestrator:
         result.slack_sent = slack_sent
 
         # ── Stage 12: GitHub Draft/Review PR (only if not already created in Stage 10) ─
-        should_create_pr = not pr_created and (
-            (review.overall_recommendation in ("approve", "approve_with_comments"))
-            if self._settings.enable_reviewer_gate
-            else True
+        should_create_pr = (
+            not pr_created
+            and bool(validation.passed)
+            and (
+                (review.overall_recommendation in ("approve", "approve_with_comments"))
+                if self._settings.enable_reviewer_gate
+                else True
+            )
         )
         if should_create_pr:
             try:

@@ -46,38 +46,54 @@ class GitHubPRCreator:
         return await self._get_installation_token()
 
     @staticmethod
-    def _apply_unified_diff_to_text(original: str, unified_diff: str, file_path: str) -> str | None:
+    def _apply_unified_diff_to_text(
+        original: str,
+        unified_diff: str,
+        file_path: str,
+        *,
+        file_exists: bool | None = None,
+    ) -> str | None:
         """Apply unified_diff to remote file content in an isolated temp dir."""
         if not unified_diff or not unified_diff.strip():
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="dara_gh_diff_"))
         try:
-            target = tmp_dir / file_path
+            rel_path = _validate_rel_path(file_path)
+            target = tmp_dir / rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(original, encoding="utf-8")
+            is_new_file = (
+                "--- /dev/null" in unified_diff if file_exists is None else not file_exists
+            )
+            if not is_new_file:
+                target.write_text(original, encoding="utf-8")
 
             if shutil.which("git"):
-                p1 = subprocess.run(
+                for git_args in (
                     ["git", "apply", "--whitespace=fix", "-"],
-                    input=unified_diff,
-                    capture_output=True,
-                    text=True,
-                    cwd=str(tmp_dir),
-                    timeout=10,
-                )
-                if p1.returncode == 0 and target.exists():
-                    return target.read_text(encoding="utf-8")
+                    ["git", "apply", "-p0", "--whitespace=fix", "-"],
+                ):
+                    p1 = subprocess.run(
+                        git_args,
+                        input=unified_diff,
+                        capture_output=True,
+                        text=True,
+                        cwd=str(tmp_dir),
+                        timeout=10,
+                    )
+                    if p1.returncode == 0 and target.exists():
+                        return target.read_text(encoding="utf-8")
 
             if shutil.which("patch"):
-                p2 = subprocess.run(
-                    ["patch", "-p1", "--output=-"],
-                    input=original + "\n" + unified_diff,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                if p2.returncode == 0:
-                    return p2.stdout
+                for p_level in ("-p1", "-p0"):
+                    p2 = subprocess.run(
+                        ["patch", "-d", str(tmp_dir), p_level, "--forward", "-s"],
+                        input=unified_diff,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    if p2.returncode == 0 and target.exists():
+                        return target.read_text(encoding="utf-8")
             return None
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -158,8 +174,9 @@ class GitHubPRCreator:
                         f"{base_url}/contents/{fp}",
                         params={"ref": default_branch},
                     )
+                    file_exists = orig_resp.status_code == 200
                     original_text = ""
-                    if orig_resp.status_code == 200:
+                    if file_exists:
                         b64 = orig_resp.json().get("content", "")
                         if b64:
                             original_text = base64.b64decode(b64).decode("utf-8", errors="replace")
@@ -168,6 +185,7 @@ class GitHubPRCreator:
                         original_text,
                         patch["unified_diff"],
                         fp,
+                        file_exists=file_exists,
                     )
 
                 if not fixed_content:
@@ -251,6 +269,27 @@ class GitHubPRCreator:
                     "draft": draft,
                 },
             )
+            if pr_resp.status_code == 422:
+                owner = repo_full_name.split("/", 1)[0]
+                existing_resp = await client.get(
+                    f"{base_url}/pulls",
+                    params={"head": f"{owner}:{branch}", "state": "open"},
+                )
+                if existing_resp.status_code == 200:
+                    existing_prs = existing_resp.json()
+                    if isinstance(existing_prs, list) and existing_prs:
+                        pr_data = existing_prs[0]
+                        logger.info(
+                            "GitHubPR: reusing existing open PR #%s: %s",
+                            pr_data.get("number"),
+                            pr_data.get("html_url"),
+                        )
+                        return {
+                            "pr_url": pr_data.get("html_url"),
+                            "pr_number": pr_data.get("number"),
+                            "branch": branch,
+                            "draft": bool(pr_data.get("draft", draft)),
+                        }
             if pr_resp.status_code not in (200, 201):
                 logger.error("GitHubPR: PR creation failed: %s", pr_resp.text[:200])
                 return None
