@@ -1,6 +1,6 @@
 # CURRENT STATUS — DARA (`ADAA`)
 
-**Milestone:** P0–P4 Production Readiness, Containerized Sandbox & Live Stack Verification (`feat/production-readiness-p0-p2`) — **COMPLETE (Code, Tests & Live Stack Verified; Post-Login Browser QA Partial due to Flash Quota)**
+**Milestone:** P0–P4 Production Readiness, Containerized Sandbox & Live Stack Verification (`feat/production-readiness-p0-p2`) — **COMPLETE (Code, Tests, Live Stack & Live Browser QA Verified)**
 **Date:** 2026-12-10
 
 ## Verified Results
@@ -11,6 +11,5 @@
 - **Live `--profile app` Stack & Observability:** All 12 containers (`postgres`, `redis`, `qdrant`, `neo4j`, `minio`, `prometheus`, `grafana`, `jaeger`, `api`, `celery_worker`, `celery_beat`, `artisan-admin`) running healthy; `migrate` exited `0` (`alembic current` = `006 (head)`); Prometheus targets `[('dara_api', 'up'), ('prometheus', 'up')]`; Grafana dashboards `dara-overview` (`11` panels) & `dara-phase3-reflexive` (`13` panels) serving live Prometheus queries (`up{job="dara_api"} == 1`).
 - **Sibling-Container Sandbox & Pipeline E2E:** Verified Fail-to-Pass inside live `dara_celery_worker` spawning sibling `dara-sandbox:latest` (`used_docker=True, repro=True, tests_passed=2`), live Nginx `:8082` proxy -> JWT `/login`, `/admin/stats`, `/admin/policies`, `/admin/fixes`, `/admin/errors`, `/events/stream` SSE, live Groq `openai/gpt-oss-120b` + `ReviewerAgent` + Postgres fix persistence (`status=escalated`), and Stage 12 `GitHubPRCreator` Draft PR payload (`draft=True`, Verification Dossier, stubbed via `httpx.MockTransport` without mutating external GitHub repos).
 
-## Remaining / Environment Notes
-- **Browser UI Post-Login QA (`:8082`):** Unauthenticated `/` -> `/login` redirect was verified against `BROWSER_HOST_FACTS`, while live post-login interactive browser traversal hit `waitForLoadState('networkidle')` timeout on the persistent SSE stream and retry subagent hit `flash` quota exhaustion (`HTTP 429`).
+- **Live Browser UI QA (`http://localhost:8082`):** Verified via Chromium (`browser` subagent `cd0034f7`, `BROWSER_HOST_FACTS`): unauthenticated `/` -> `/login` redirect without `/api/v1/admin/*` or `401` calls; live JWT login (`dara`) -> Dashboard KPIs (`40` errors, `17` fixed / `43% resolution`, `16` pending, `2` escalated, `56%` avg confidence, `100/100` api health), `/errors` (`40 of 40`, showing `dara-e2e-local` / `logic_error`), `/fixes` (`19` fixes), and `/strategy` (`18` variants, `repo repair policies`) with `0` console errors and `0` HTTP `>= 400` responses; expired-JWT `localStorage` cleanup verified in Vitest (`admin-flows.test.tsx`, `6/6`).
 - **Stopped Non-DARA Containers:** `adapterra_postgres`, `adapterra_minio`, `pcos-production-*`, `dara_elasticsearch`, and `dara_kibana` remain stopped so Docker Desktop fits within its `1.86 GiB` VM RAM limit.
