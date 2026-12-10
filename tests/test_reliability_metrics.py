@@ -7,6 +7,7 @@ Unit tests covering reliability metrics persistence in PostgreSQL for every pipe
   - escalation trigger types (confidence_gate, strategy_escalation, security_blocked, blast_radius)
   - database persistence on success, sandbox failure, and escalation
 """
+
 from __future__ import annotations
 
 import uuid
@@ -91,11 +92,17 @@ class TestReliabilityMetricsPersistence:
         orch._redis = redis
         orch._llm = llm
         orch._settings = MagicMock(auto_merge_confidence_threshold=0.8)
-        orch._memory = AsyncMock(find_template=AsyncMock(return_value=None), record_success=AsyncMock())
-        orch._builder = AsyncMock(build=AsyncMock(return_value=MagicMock(summary=lambda: "summary")))
+        orch._memory = AsyncMock(
+            find_template=AsyncMock(return_value=None), record_success=AsyncMock()
+        )
+        orch._builder = AsyncMock(
+            build=AsyncMock(return_value=MagicMock(summary=lambda: "summary"))
+        )
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(0.9)))
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
-        orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
+        orch._blast = AsyncMock(
+            analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0))
+        )
 
         validation = ValidationReport(
             fix_id="f1",
@@ -117,7 +124,9 @@ class TestReliabilityMetricsPersistence:
         )
         orch._review_with_security_retry = AsyncMock(return_value=(make_fix(), review, 0))
         orch._slack = AsyncMock(notify_fix_ready=AsyncMock(return_value=True))
-        orch._github = AsyncMock(create_pr=AsyncMock(return_value={"pr_url": "http://pr", "pr_number": 1}))
+        orch._github = AsyncMock(
+            create_pr=AsyncMock(return_value={"pr_url": "http://pr", "pr_number": 1})
+        )
         orch._set_state = AsyncMock()
         orch._resolve_github_repo = MagicMock(return_value="owner/repo")
 
@@ -163,10 +172,14 @@ class TestReliabilityMetricsPersistence:
         orch._llm = llm
         orch._settings = MagicMock(auto_merge_confidence_threshold=0.8)
         orch._memory = AsyncMock(find_template=AsyncMock(return_value=None))
-        orch._builder = AsyncMock(build=AsyncMock(return_value=MagicMock(summary=lambda: "summary")))
+        orch._builder = AsyncMock(
+            build=AsyncMock(return_value=MagicMock(summary=lambda: "summary"))
+        )
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(0.8)))
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
-        orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
+        orch._blast = AsyncMock(
+            analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0))
+        )
 
         validation = ValidationReport(
             fix_id="f2",
@@ -230,7 +243,9 @@ class TestReliabilityMetricsPersistence:
         orch._llm = llm
         orch._settings = MagicMock()
         orch._memory = AsyncMock(find_template=AsyncMock(return_value=None))
-        orch._builder = AsyncMock(build=AsyncMock(return_value=MagicMock(summary=lambda: "summary")))
+        orch._builder = AsyncMock(
+            build=AsyncMock(return_value=MagicMock(summary=lambda: "summary"))
+        )
         # Low confidence -> triggers confidence_gate escalation
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(confidence=0.20)))
         orch._slack = AsyncMock(notify_escalation=AsyncMock(return_value=True))
@@ -277,11 +292,19 @@ class TestReliabilityMetricsPersistence:
         orch._llm = llm
         orch._settings = MagicMock()
         orch._memory = AsyncMock(find_template=AsyncMock(return_value=None))
-        orch._builder = AsyncMock(build=AsyncMock(return_value=MagicMock(summary=lambda: "summary")))
+        orch._builder = AsyncMock(
+            build=AsyncMock(return_value=MagicMock(summary=lambda: "summary"))
+        )
         orch._debugger = AsyncMock(analyze=AsyncMock(return_value=make_root_cause(confidence=0.85)))
         orch._fixer = AsyncMock(generate=AsyncMock(return_value=make_fix()))
-        orch._blast = AsyncMock(analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0)))
-        orch._validator = AsyncMock(validate=AsyncMock(return_value=ValidationReport(fix_id="f3", passed=True, sandbox_passed=True)))
+        orch._blast = AsyncMock(
+            analyze=AsyncMock(return_value=MagicMock(risk_level="low", downstream_count=0))
+        )
+        orch._validator = AsyncMock(
+            validate=AsyncMock(
+                return_value=ValidationReport(fix_id="f3", passed=True, sandbox_passed=True)
+            )
+        )
 
         security_audit = SecurityAuditResult(
             rejected=True,
@@ -300,7 +323,9 @@ class TestReliabilityMetricsPersistence:
             issues=["[HIGH] Exec used"],
             security_audit=security_audit,
         )
-        orch._review_with_security_retry = AsyncMock(return_value=(make_fix(), rejected_review, MAX_SECURITY_RETRIES))
+        orch._review_with_security_retry = AsyncMock(
+            return_value=(make_fix(), rejected_review, MAX_SECURITY_RETRIES)
+        )
         orch._slack = AsyncMock(notify_escalation=AsyncMock(return_value=True))
         orch._set_state = AsyncMock()
 
@@ -366,9 +391,7 @@ class TestPostgresClientReliabilityMetrics:
         assert existing_run.completed_at is not None
 
         # 2. No existing run -> creates new PipelineRun record
-        mock_session.execute = AsyncMock(
-            return_value=MagicMock(scalar_one_or_none=lambda: None)
-        )
+        mock_session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: None))
         new_err_id = str(uuid.uuid4())
         new_run_id = await client.record_pipeline_run_completion(
             error_id=new_err_id,
@@ -384,4 +407,3 @@ class TestPostgresClientReliabilityMetrics:
         added_run = mock_session.add.call_args[0][0]
         assert str(added_run.error_id) == new_err_id
         assert added_run.escalation_trigger == "confidence_gate"
-

@@ -99,7 +99,9 @@ class GitHubPRCreator:
 
         token = await self._get_token()
         if not token:
-            logger.warning("GitHubPR: no token available (set GITHUB_PAT or GitHub App), skipping PR")
+            logger.warning(
+                "GitHubPR: no token available (set GITHUB_PAT or GitHub App), skipping PR"
+            )
             return None
 
         import httpx
@@ -177,7 +179,9 @@ class GitHubPRCreator:
                     json={"content": fixed_content, "encoding": "utf-8"},
                 )
                 if blob_resp.status_code not in (200, 201):
-                    logger.error("GitHubPR: blob creation failed for %s: %s", fp, blob_resp.text[:200])
+                    logger.error(
+                        "GitHubPR: blob creation failed for %s: %s", fp, blob_resp.text[:200]
+                    )
                     return None
                 tree_items.append(
                     {
@@ -252,7 +256,9 @@ class GitHubPRCreator:
                 return None
 
             pr_data = pr_resp.json()
-            logger.info("GitHubPR: created PR #%s: %s", pr_data.get("number"), pr_data.get("html_url"))
+            logger.info(
+                "GitHubPR: created PR #%s: %s", pr_data.get("number"), pr_data.get("html_url")
+            )
             return {
                 "pr_url": pr_data.get("html_url"),
                 "pr_number": pr_data.get("number"),
@@ -311,7 +317,9 @@ class GitHubPRCreator:
         for service_name, fix_info in fix_per_service.items():
             repo = fix_info.get("repo_full_name", "")
             if not repo:
-                logger.warning("create_distributed_pr: no repo for service %s, skipping", service_name)
+                logger.warning(
+                    "create_distributed_pr: no repo for service %s, skipping", service_name
+                )
                 pr_results[service_name] = None
                 continue
 

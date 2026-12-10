@@ -3,21 +3,22 @@ DARA — Initial Database Migration
 Creates all core tables: errors, fixes, pipeline_runs, pattern_library
 
 Revision ID: 001
-Revises: 
+Revises:
 Create Date: 2025-04-16
 """
+
 from __future__ import annotations
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "001"
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -42,14 +43,23 @@ def upgrade() -> None:
         sa.Column("trace_id", sa.String(100), nullable=True),
         sa.Column("raw_payload", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("auto_fix_eligible", sa.Boolean(), nullable=False, server_default="false"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint("severity IN ('low','medium','high','critical')", name="chk_errors_severity"),
+        sa.CheckConstraint(
+            "severity IN ('low','medium','high','critical')", name="chk_errors_severity"
+        ),
         sa.CheckConstraint(
             "status IN ('pending','analyzing','fixing','validating','fixed','failed','escalated')",
             name="chk_errors_status",
         ),
-        sa.CheckConstraint("source IN ('github_actions','opentelemetry','direct')", name="chk_errors_source"),
+        sa.CheckConstraint(
+            "source IN ('github_actions','opentelemetry','direct')", name="chk_errors_source"
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("idx_errors_service", "errors", ["service"])
@@ -80,7 +90,12 @@ def upgrade() -> None:
         sa.Column("reviewer_notes", sa.Text(), nullable=True),
         sa.Column("prompt_version", sa.String(20), nullable=True),
         sa.Column("llm_provider_used", sa.String(50), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("confidence BETWEEN 0 AND 1", name="chk_fixes_confidence"),
         sa.CheckConstraint(
@@ -105,7 +120,12 @@ def upgrade() -> None:
         sa.Column("stages_completed", postgresql.ARRAY(sa.Text()), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column("metadata", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("started_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "started_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["error_id"], ["errors.id"], name="fk_pipeline_runs_error_id"),
         sa.PrimaryKeyConstraint("id"),
@@ -124,7 +144,12 @@ def upgrade() -> None:
         sa.Column("times_used", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("success_rate", sa.Float(), nullable=False, server_default="0.0"),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default="true"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )

@@ -9,6 +9,7 @@ Supported languages (with full AST chunking):
 Unsupported languages use a sliding-window line chunker (60-line windows).
 All language libs are loaded once at construction and never crash the pipeline.
 """
+
 from __future__ import annotations
 
 import logging
@@ -89,6 +90,7 @@ class ASTChunker:
         try:
             import tree_sitter_python as tsp
             from tree_sitter import Language, Parser
+
             return Parser(Language(tsp.language()))
         except Exception as exc:
             logger.warning("ASTChunker: python parser unavailable: %s", exc)
@@ -98,6 +100,7 @@ class ASTChunker:
         try:
             import tree_sitter_go as tsg
             from tree_sitter import Language, Parser
+
             return Parser(Language(tsg.language()))
         except Exception as exc:
             logger.debug("ASTChunker: go parser unavailable (optional): %s", exc)
@@ -107,8 +110,13 @@ class ASTChunker:
         try:
             import tree_sitter_typescript as tsts
             from tree_sitter import Language, Parser
+
             # tree-sitter-typescript exposes both tsx and typescript variants
-            lang = tsts.language_typescript() if hasattr(tsts, "language_typescript") else tsts.language()
+            lang = (
+                tsts.language_typescript()
+                if hasattr(tsts, "language_typescript")
+                else tsts.language()
+            )
             return Parser(Language(lang))
         except Exception as exc:
             logger.debug("ASTChunker: typescript parser unavailable (optional): %s", exc)
@@ -118,6 +126,7 @@ class ASTChunker:
         try:
             import tree_sitter_javascript as tsjs
             from tree_sitter import Language, Parser
+
             return Parser(Language(tsjs.language()))
         except Exception as exc:
             logger.debug("ASTChunker: javascript parser unavailable (optional): %s", exc)
@@ -150,8 +159,8 @@ class ASTChunker:
 
         try:
             dispatch = {
-                "python":     self._ast_chunk_python,
-                "go":         self._ast_chunk_go,
+                "python": self._ast_chunk_python,
+                "go": self._ast_chunk_go,
                 "typescript": self._ast_chunk_typescript,
                 "javascript": self._ast_chunk_typescript,  # same node types
             }
@@ -178,8 +187,16 @@ class ASTChunker:
         self._walk_python(tree.root_node, lines, sb, fp, service, chunks, None)
         return chunks
 
-    def _walk_python(self, node: Any, lines: list, sb: bytes, fp: str,
-                     svc: str | None, chunks: list, cls: str | None) -> None:
+    def _walk_python(
+        self,
+        node: Any,
+        lines: list,
+        sb: bytes,
+        fp: str,
+        svc: str | None,
+        chunks: list,
+        cls: str | None,
+    ) -> None:
         if node.type == "class_definition":
             name = self._node_name(node, sb)
             for c in node.children:
@@ -189,15 +206,23 @@ class ASTChunker:
             fn = self._node_name(node, sb)
             s, e = node.start_point[0], node.end_point[0]
             if (e - s + 1) >= MIN_LINES:
-                content = textwrap.dedent("\n".join(lines[s:e + 1]))
+                content = textwrap.dedent("\n".join(lines[s : e + 1]))
                 if (e - s + 1) > MAX_CHUNK_LINES:
                     chunks.extend(self._split(content, fn, cls, fp, svc, s, lang="python"))
                 else:
-                    chunks.append(CodeChunk(
-                        chunk_id=f"{fp}::{cls or ''}::{fn}::{s}", file_path=fp,
-                        language="python", content=content, function_name=fn,
-                        class_name=cls, line_start=s + 1, line_end=e + 1, service=svc,
-                    ))
+                    chunks.append(
+                        CodeChunk(
+                            chunk_id=f"{fp}::{cls or ''}::{fn}::{s}",
+                            file_path=fp,
+                            language="python",
+                            content=content,
+                            function_name=fn,
+                            class_name=cls,
+                            line_start=s + 1,
+                            line_end=e + 1,
+                            service=svc,
+                        )
+                    )
             # Still recurse into function body (nested defs, decorated async defs)
             for c in node.children:
                 self._walk_python(c, lines, sb, fp, svc, chunks, cls)
@@ -223,30 +248,47 @@ class ASTChunker:
         self._walk_go(tree.root_node, lines, sb, fp, service, chunks)
         return chunks
 
-    def _walk_go(self, node: Any, lines: list, sb: bytes, fp: str,
-                 svc: str | None, chunks: list) -> None:
+    def _walk_go(
+        self, node: Any, lines: list, sb: bytes, fp: str, svc: str | None, chunks: list
+    ) -> None:
         if node.type == "function_declaration":
             fn = self._node_name(node, sb)
             s, e = node.start_point[0], node.end_point[0]
             if (e - s + 1) >= MIN_LINES:
-                content = "\n".join(lines[s:e + 1])
-                chunks.append(CodeChunk(
-                    chunk_id=f"{fp}:::::{fn}::{s}", file_path=fp,
-                    language="go", content=content, function_name=fn,
-                    class_name=None, line_start=s + 1, line_end=e + 1, service=svc,
-                ))
+                content = "\n".join(lines[s : e + 1])
+                chunks.append(
+                    CodeChunk(
+                        chunk_id=f"{fp}:::::{fn}::{s}",
+                        file_path=fp,
+                        language="go",
+                        content=content,
+                        function_name=fn,
+                        class_name=None,
+                        line_start=s + 1,
+                        line_end=e + 1,
+                        service=svc,
+                    )
+                )
         elif node.type == "method_declaration":
             # receiver → class name; function name from the function field
             receiver = self._go_receiver_type(node, sb)
             fn = self._node_name(node, sb)
             s, e = node.start_point[0], node.end_point[0]
             if (e - s + 1) >= MIN_LINES:
-                content = "\n".join(lines[s:e + 1])
-                chunks.append(CodeChunk(
-                    chunk_id=f"{fp}::{receiver}::{fn}::{s}", file_path=fp,
-                    language="go", content=content, function_name=fn,
-                    class_name=receiver, line_start=s + 1, line_end=e + 1, service=svc,
-                ))
+                content = "\n".join(lines[s : e + 1])
+                chunks.append(
+                    CodeChunk(
+                        chunk_id=f"{fp}::{receiver}::{fn}::{s}",
+                        file_path=fp,
+                        language="go",
+                        content=content,
+                        function_name=fn,
+                        class_name=receiver,
+                        line_start=s + 1,
+                        line_end=e + 1,
+                        service=svc,
+                    )
+                )
         for c in node.children:
             self._walk_go(c, lines, sb, fp, svc, chunks)
 
@@ -256,7 +298,7 @@ class ASTChunker:
             if child.type == "parameter_list":
                 for param in child.children:
                     if hasattr(param, "type") and "type" in param.type:
-                        return sb[param.start_byte:param.end_byte].decode().strip("*()")
+                        return sb[param.start_byte : param.end_byte].decode().strip("*()")
         return None
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -280,8 +322,17 @@ class ASTChunker:
         self._walk_ts(tree.root_node, lines, sb, fp, lang, service, chunks, None)
         return chunks
 
-    def _walk_ts(self, node: Any, lines: list, sb: bytes, fp: str,
-                 lang: str, svc: str | None, chunks: list, cls: str | None) -> None:
+    def _walk_ts(
+        self,
+        node: Any,
+        lines: list,
+        sb: bytes,
+        fp: str,
+        lang: str,
+        svc: str | None,
+        chunks: list,
+        cls: str | None,
+    ) -> None:
         if node.type == "class_declaration":
             name = self._node_name(node, sb)
             for c in node.children:
@@ -302,23 +353,43 @@ class ASTChunker:
                         if child.type in ("arrow_function", "function_expression"):
                             self._append_ts_chunk(child, lines, fp, lang, svc, chunks, fn, cls)
         for c in node.children:
-            if node.type not in ("class_declaration", "function_declaration",
-                                 "function_expression", "method_definition",
-                                 "lexical_declaration"):
+            if node.type not in (
+                "class_declaration",
+                "function_declaration",
+                "function_expression",
+                "method_definition",
+                "lexical_declaration",
+            ):
                 self._walk_ts(c, lines, sb, fp, lang, svc, chunks, cls)
 
-    def _append_ts_chunk(self, node: Any, lines: list, fp: str, lang: str,
-                         svc: str | None, chunks: list,
-                         fn: str | None, cls: str | None) -> None:
+    def _append_ts_chunk(
+        self,
+        node: Any,
+        lines: list,
+        fp: str,
+        lang: str,
+        svc: str | None,
+        chunks: list,
+        fn: str | None,
+        cls: str | None,
+    ) -> None:
         s, e = node.start_point[0], node.end_point[0]
         if (e - s + 1) < MIN_LINES:
             return
-        content = "\n".join(lines[s:e + 1])
-        chunks.append(CodeChunk(
-            chunk_id=f"{fp}::{cls or ''}::{fn}::{s}", file_path=fp,
-            language=lang, content=content, function_name=fn,
-            class_name=cls, line_start=s + 1, line_end=e + 1, service=svc,
-        ))
+        content = "\n".join(lines[s : e + 1])
+        chunks.append(
+            CodeChunk(
+                chunk_id=f"{fp}::{cls or ''}::{fn}::{s}",
+                file_path=fp,
+                language=lang,
+                content=content,
+                function_name=fn,
+                class_name=cls,
+                line_start=s + 1,
+                line_end=e + 1,
+                service=svc,
+            )
+        )
 
     # ──────────────────────────────────────────────────────────────────────────
     # Shared helpers
@@ -327,19 +398,26 @@ class ASTChunker:
     def _node_name(self, node: Any, sb: bytes) -> str | None:
         for c in node.children:
             if c.type == "identifier" or c.type == "property_identifier":
-                return sb[c.start_byte:c.end_byte].decode()
+                return sb[c.start_byte : c.end_byte].decode()
         return None
 
     def _lang(self, fp: str) -> str:
         return _EXT_LANG.get(Path(fp).suffix.lower(), "unknown")
 
     def _file_chunk(self, fp: str, source: str, lang: str, svc: str | None) -> list[CodeChunk]:
-        return [CodeChunk(
-            chunk_id=f"{fp}::__module__::0", file_path=fp,
-            language=lang, content=source[:8000],
-            function_name=None, class_name=None,
-            line_start=1, line_end=len(source.splitlines()), service=svc,
-        )]
+        return [
+            CodeChunk(
+                chunk_id=f"{fp}::__module__::0",
+                file_path=fp,
+                language=lang,
+                content=source[:8000],
+                function_name=None,
+                class_name=None,
+                line_start=1,
+                line_end=len(source.splitlines()),
+                service=svc,
+            )
+        ]
 
     def _fallback(self, fp: str, source: str, lang: str, svc: str | None) -> list[CodeChunk]:
         """Sliding-window chunker for unsupported languages."""
@@ -347,33 +425,65 @@ class ASTChunker:
         for i, line in enumerate(lines):
             win.append(line)
             if (not line.strip() and len(win) >= 40) or len(win) >= 60:
-                chunks.append(CodeChunk(
-                    chunk_id=f"{fp}::chunk::{start}", file_path=fp,
-                    language=lang, content="\n".join(win), function_name=None, class_name=None,
-                    line_start=start + 1, line_end=i + 1, service=svc,
-                ))
+                chunks.append(
+                    CodeChunk(
+                        chunk_id=f"{fp}::chunk::{start}",
+                        file_path=fp,
+                        language=lang,
+                        content="\n".join(win),
+                        function_name=None,
+                        class_name=None,
+                        line_start=start + 1,
+                        line_end=i + 1,
+                        service=svc,
+                    )
+                )
                 start, win = i + 1, []
         if win:
-            chunks.append(CodeChunk(
-                chunk_id=f"{fp}::chunk::{start}", file_path=fp,
-                language=lang, content="\n".join(win), function_name=None, class_name=None,
-                line_start=start + 1, line_end=len(lines), service=svc,
-            ))
+            chunks.append(
+                CodeChunk(
+                    chunk_id=f"{fp}::chunk::{start}",
+                    file_path=fp,
+                    language=lang,
+                    content="\n".join(win),
+                    function_name=None,
+                    class_name=None,
+                    line_start=start + 1,
+                    line_end=len(lines),
+                    service=svc,
+                )
+            )
         return chunks or self._file_chunk(fp, source, svc, lang)
 
-    def _split(self, content: str, fn: str | None, cls: str | None,
-               fp: str, svc: str | None, base: int,
-               lang: str = "python", win: int = 150, overlap: int = 30) -> list[CodeChunk]:
+    def _split(
+        self,
+        content: str,
+        fn: str | None,
+        cls: str | None,
+        fp: str,
+        svc: str | None,
+        base: int,
+        lang: str = "python",
+        win: int = 150,
+        overlap: int = 30,
+    ) -> list[CodeChunk]:
         """Split oversized functions into overlapping window chunks."""
         lines, chunks, step = content.splitlines(), [], win - overlap
         for i, s in enumerate(range(0, len(lines), step)):
             e = min(s + win, len(lines))
-            chunks.append(CodeChunk(
-                chunk_id=f"{fp}::{cls or ''}::{fn}::part{i}::{base + s}",
-                file_path=fp, language=lang, content="\n".join(lines[s:e]),
-                function_name=fn, class_name=cls,
-                line_start=base + s + 1, line_end=base + e, service=svc,
-            ))
+            chunks.append(
+                CodeChunk(
+                    chunk_id=f"{fp}::{cls or ''}::{fn}::part{i}::{base + s}",
+                    file_path=fp,
+                    language=lang,
+                    content="\n".join(lines[s:e]),
+                    function_name=fn,
+                    class_name=cls,
+                    line_start=base + s + 1,
+                    line_end=base + e,
+                    service=svc,
+                )
+            )
             if e == len(lines):
                 break
         return chunks

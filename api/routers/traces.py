@@ -9,6 +9,7 @@ GET  /api/v1/traces            — list traces, filterable by service/error/time
 GET  /api/v1/topology          — current service call graph
 POST /api/v1/deploy            — ingest a deploy event (CI/CD notification)
 """
+
 from __future__ import annotations
 
 import logging
@@ -25,6 +26,7 @@ router = APIRouter()
 
 
 # ── Request / Response Models ─────────────────────────────────
+
 
 class TraceIngestResponse(BaseModel):
     ingested: int
@@ -43,6 +45,7 @@ class DeployEventRequest(BaseModel):
 
 
 # ── Endpoints ─────────────────────────────────────────────────
+
 
 @router.post(
     "/traces",
@@ -159,6 +162,8 @@ async def ingest_deploy_event(event: DeployEventRequest) -> dict:
     deploy_id = await pg.save_deploy_event(event.model_dump())
     logger.info(
         "Deploy event ingested: service=%s sha=%s env=%s",
-        event.service_name, event.commit_sha[:8], event.environment,
+        event.service_name,
+        event.commit_sha[:8],
+        event.environment,
     )
     return {"id": deploy_id, "status": "recorded"}

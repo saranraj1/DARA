@@ -1,4 +1,5 @@
 """Generate DARA Admin UI specification document as a .docx file."""
+
 from docx import Document
 
 doc = Document()

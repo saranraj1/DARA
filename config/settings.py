@@ -3,6 +3,7 @@ DARA — Application Settings
 Reads all configuration from environment variables / .env file.
 Uses Pydantic v2 BaseSettings for type-safe, validated config.
 """
+
 from __future__ import annotations
 
 import secrets
@@ -19,18 +20,18 @@ class LLMSettings(BaseSettings):
     # Primary
     groq_api_key: str = Field(..., description="Groq API key (primary LLM)")
     groq_model: str = Field(
-        default="llama-3.3-70b-versatile",
+        default="openai/gpt-oss-120b",
         description="Groq model name",
     )
     # Fallback
     google_api_key: str = Field(..., description="Google Gemini API key (fallback)")
-    gemini_flash_model: str = Field(default="gemini-1.5-flash")
-    gemini_pro_model: str = Field(default="gemini-1.5-pro")
+    gemini_flash_model: str = Field(default="gemini-3.5-flash-lite")
+    gemini_pro_model: str = Field(default="gemini-3.5-flash")
     # Local
     ollama_base_url: AnyHttpUrl = Field(default="http://localhost:11434")
     ollama_model: str = Field(default="deepseek-coder-v2:16b")
     llm_mode: Literal["groq", "local", "gemini"] = Field(default="groq")
-    llm_model_name: str = Field(default="llama-3.3-70b-versatile")
+    llm_model_name: str = Field(default="openai/gpt-oss-120b")
     # HuggingFace
     huggingface_api_token: str = Field(default="")
     embedding_model: str = Field(default="all-mpnet-base-v2")
@@ -40,9 +41,7 @@ class LLMSettings(BaseSettings):
 class DatabaseSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    postgres_url: str = Field(
-        default="postgresql+asyncpg://dara:dara_dev@localhost:5432/dara"
-    )
+    postgres_url: str = Field(default="postgresql+asyncpg://dara:dara_dev@localhost:5432/dara")
     redis_url: str = Field(default="redis://:dara_dev@localhost:6379/0")
     qdrant_url: str = Field(default="http://localhost:6333")
     neo4j_uri: str = Field(default="bolt://localhost:7687")
@@ -57,9 +56,7 @@ class DatabaseSettings(BaseSettings):
     @property
     def sync_postgres_url(self) -> str:
         """Synchronous PostgreSQL URL for Alembic migrations."""
-        return self.postgres_url.replace(
-            "postgresql+asyncpg://", "postgresql+psycopg2://"
-        )
+        return self.postgres_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
 
 
 class GitHubSettings(BaseSettings):
@@ -79,9 +76,9 @@ class GitHubSettings(BaseSettings):
     known_github_repos: str = Field(
         default="{}",
         description=(
-            'JSON map of service_name -> repo_full_name for multi-repo routing. '
+            "JSON map of service_name -> repo_full_name for multi-repo routing. "
             'Example: \'{"auth-service": "my-org/auth", "api": "my-org/api"}\' '
-            'Overrides the default {github_org}/{service_name} routing.'
+            "Overrides the default {github_org}/{service_name} routing."
         ),
     )
 
@@ -90,6 +87,7 @@ class GitHubSettings(BaseSettings):
     def known_repos_map(self) -> dict[str, str]:
         """Return KNOWN_GITHUB_REPOS normalized as dict[str, str]."""
         import json as _json
+
         raw = self.known_github_repos
         if isinstance(raw, dict):
             return {str(k): str(v) for k, v in raw.items()}
@@ -104,6 +102,7 @@ class GitHubSettings(BaseSettings):
     def resolved_pem_path(self) -> str:
         """Resolve the .pem path: explicit env var > auto-detect in config/ > fallback."""
         import pathlib
+
         if self.github_private_key_path and pathlib.Path(self.github_private_key_path).exists():
             return self.github_private_key_path
         # Auto-detect: find first .pem in config/
@@ -176,6 +175,16 @@ class PipelineSettings(BaseSettings):
     max_pipeline_retries: int = Field(default=3, ge=1, le=10)
     sandbox_timeout_seconds: int = Field(default=120, ge=10, le=600)
     sandbox_image: str = Field(default="dara-sandbox:latest")
+    sandbox_node_image: str = Field(default="node:20-alpine")
+    sandbox_go_image: str = Field(default="golang:1.22-alpine")
+    sandbox_shared_dir: str = Field(
+        default="",
+        description="Host-mapped directory used by containerized workers to mount sibling sandboxes",
+    )
+    sandbox_host_dir: str = Field(
+        default="",
+        description="Optional explicit host path backing sandbox_shared_dir",
+    )
     workspace_mirror_dir: str = Field(default="/var/lib/dara/repos")
     max_files_for_auto_merge: int = Field(default=1)
     max_lines_for_auto_merge: int = Field(default=15)
@@ -229,9 +238,7 @@ class Settings(
     # App metadata
     app_name: str = Field(default="DARA")
     app_version: str = Field(default="0.1.0")
-    environment: Literal["development", "staging", "production"] = Field(
-        default="development"
-    )
+    environment: Literal["development", "staging", "production"] = Field(default="development")
     debug: bool = Field(default=False)
     api_secret_key: str = Field(
         default_factory=lambda: secrets.token_urlsafe(32),
@@ -263,7 +270,6 @@ class Settings(
 
     # ── Phase 4: Multi-Tenant ────────────────────────────────
     default_org_id: str = Field(default="default", description="Default tenant org ID")
-
 
     # GitHub organisation that owns all monitored repos (used by SEV-6 repo resolver)
     github_org: str = Field(
@@ -325,8 +331,7 @@ class Settings(
         # GitHub App credentials
         if not self.github_app_id:
             errors.append(
-                "GITHUB_APP_ID is required — see github.com/settings/apps "
-                "and docs in .env.example"
+                "GITHUB_APP_ID is required — see github.com/settings/apps and docs in .env.example"
             )
         if not self.github_webhook_secret:
             errors.append(

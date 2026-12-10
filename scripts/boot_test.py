@@ -20,6 +20,7 @@ What this validates:
   9.  GET /api/v1/admin/stats (without token) → 401
   10. ENV VAR completeness check (all required vars present in .env)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -50,14 +51,14 @@ REQUIRED_ENV_VARS = [
 
 # Services and their health-check URLs
 SERVICES = {
-    "postgres":      ("tcp", "localhost", 5432),
-    "redis":         ("tcp", "localhost", 6379),
-    "qdrant":        ("http", "http://localhost:6333/healthz", None),
-    "neo4j":         ("http", "http://localhost:7474", None),
-    "minio":         ("http", "http://localhost:9000/minio/health/live", None),
-    "prometheus":    ("http", "http://localhost:9090/-/healthy", None),
-    "grafana":       ("http", "http://localhost:3000/api/health", None),
-    "jaeger":        ("http", "http://localhost:16686", None),
+    "postgres": ("tcp", "localhost", 5432),
+    "redis": ("tcp", "localhost", 6379),
+    "qdrant": ("http", "http://localhost:6333/healthz", None),
+    "neo4j": ("http", "http://localhost:7474", None),
+    "minio": ("http", "http://localhost:9000/minio/health/live", None),
+    "prometheus": ("http", "http://localhost:9090/-/healthy", None),
+    "grafana": ("http", "http://localhost:3000/api/health", None),
+    "jaeger": ("http", "http://localhost:16686", None),
     "elasticsearch": ("http", "http://localhost:9200/_cluster/health", None),
 }
 
@@ -67,8 +68,14 @@ WARN = "⚠️ "
 
 
 def c(color, text):
-    codes = {"green": "\033[92m", "red": "\033[91m", "yellow": "\033[93m", "reset": "\033[0m", "bold": "\033[1m"}
-    return f"{codes.get(color,'')}{text}{codes['reset']}"
+    codes = {
+        "green": "\033[92m",
+        "red": "\033[91m",
+        "yellow": "\033[93m",
+        "reset": "\033[0m",
+        "bold": "\033[1m",
+    }
+    return f"{codes.get(color, '')}{text}{codes['reset']}"
 
 
 def section(title: str):
@@ -79,6 +86,7 @@ def section(title: str):
 
 # ── Step 1: ENV var check ──────────────────────────────────────
 
+
 def check_env_vars() -> bool:
     section("Step 1: Environment Variables")
     env_file = PROJECT_ROOT / ".env"
@@ -87,6 +95,7 @@ def check_env_vars() -> bool:
         return False
 
     from dotenv import dotenv_values
+
     env = dotenv_values(env_file)
 
     all_ok = True
@@ -110,12 +119,15 @@ def check_env_vars() -> bool:
 
 # ── Step 2: docker compose up ─────────────────────────────────
 
+
 def docker_compose_up() -> bool:
     section("Step 2: Docker Compose Up")
     print(f"  Running: docker compose -f {COMPOSE_FILE.name} up -d")
     result = subprocess.run(
         ["docker", "compose", "-f", str(COMPOSE_FILE), "up", "-d"],
-        cwd=str(PROJECT_ROOT), capture_output=True, text=True,
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
     )
     if result.returncode != 0:
         print(f"  {FAIL} docker compose up failed:\n{result.stderr[:500]}")
@@ -125,6 +137,7 @@ def docker_compose_up() -> bool:
 
 
 # ── Step 3: Wait for all services to be healthy ───────────────
+
 
 def wait_for_services(timeout: int = 120) -> bool:
     section("Step 3: Waiting for Service Health")
@@ -137,6 +150,7 @@ def wait_for_services(timeout: int = 120) -> bool:
         for name, (check_type, *args) in SERVICES.items():
             if check_type == "tcp":
                 import socket
+
                 host, port = args[0], args[1]
                 try:
                     with socket.create_connection((host, port), timeout=2):
@@ -156,7 +170,7 @@ def wait_for_services(timeout: int = 120) -> bool:
                     all_healthy = False
 
         # Print status board
-        print(f"\r  {' | '.join(f'{n}:{s[:3]}' for n,s in statuses.items())}", end="", flush=True)
+        print(f"\r  {' | '.join(f'{n}:{s[:3]}' for n, s in statuses.items())}", end="", flush=True)
 
         if all_healthy:
             print()
@@ -173,11 +187,14 @@ def wait_for_services(timeout: int = 120) -> bool:
 
 # ── Step 4: Alembic migrations ────────────────────────────────
 
+
 def run_migrations() -> bool:
     section("Step 4: Alembic Migrations (alembic upgrade head)")
     result = subprocess.run(
         ["python", "-m", "alembic", "upgrade", "head"],
-        cwd=str(PROJECT_ROOT), capture_output=True, text=True,
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
     )
     if result.returncode == 0:
         print(f"  {PASS} Migrations applied cleanly")
@@ -193,10 +210,22 @@ def run_migrations() -> bool:
 
 # ── Step 5: Start DARA API (background) ──────────────────────
 
+
 def start_api() -> subprocess.Popen | None:
     section("Step 5: Starting DARA API Server")
     proc = subprocess.Popen(
-        ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"],
+        [
+            "python",
+            "-m",
+            "uvicorn",
+            "api.main:app",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8000",
+            "--log-level",
+            "warning",
+        ],
         cwd=str(PROJECT_ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -223,23 +252,24 @@ def start_api() -> subprocess.Popen | None:
 
 # ── Step 6: API endpoint smoke tests ─────────────────────────
 
+
 def run_api_checks() -> dict[str, bool]:
     section("Step 6: API Endpoint Smoke Tests")
     results = {}
 
     checks = [
-        ("GET /health",                     "GET",  "/health",                              None,    200),
-        ("GET /health/ready",               "GET",  "/health/ready",                        None,    200),
-        ("GET /docs",                       "GET",  "/docs",                                None,    200),
-        ("POST /errors/ingest (no body)",   "POST", "/api/v1/errors/ingest",                {},      422),
-        ("GET /errors/unknown",             "GET",  "/api/v1/errors/unknown",               None,    404),
-        ("GET /fixes/unknown",              "GET",  "/api/v1/fixes/unknown",                None,    404),
-        ("GET /admin/stats (no token)",     "GET",  "/api/v1/admin/stats",                  None,    401),
-        ("GET /admin/stats (with token)",   "GET",  "/api/v1/admin/stats",                  None,    200),
-        ("POST /webhooks/github (no sig)",  "POST", "/api/v1/webhooks/github",              {},      401),
-        ("GET /api/v1/metrics",             "GET",  "/api/v1/metrics",                      None,    200),
-        ("GET /api/v1/traces",              "GET",  "/api/v1/traces",                       None,    401),  # Admin protected
-        ("GET /api/v1/topology",            "GET",  "/api/v1/topology",                     None,    200),
+        ("GET /health", "GET", "/health", None, 200),
+        ("GET /health/ready", "GET", "/health/ready", None, 200),
+        ("GET /docs", "GET", "/docs", None, 200),
+        ("POST /errors/ingest (no body)", "POST", "/api/v1/errors/ingest", {}, 422),
+        ("GET /errors/unknown", "GET", "/api/v1/errors/unknown", None, 404),
+        ("GET /fixes/unknown", "GET", "/api/v1/fixes/unknown", None, 404),
+        ("GET /admin/stats (no token)", "GET", "/api/v1/admin/stats", None, 401),
+        ("GET /admin/stats (with token)", "GET", "/api/v1/admin/stats", None, 200),
+        ("POST /webhooks/github (no sig)", "POST", "/api/v1/webhooks/github", {}, 401),
+        ("GET /api/v1/metrics", "GET", "/api/v1/metrics", None, 200),
+        ("GET /api/v1/traces", "GET", "/api/v1/traces", None, 401),  # Admin protected
+        ("GET /api/v1/topology", "GET", "/api/v1/topology", None, 200),
     ]
 
     admin_token = os.environ.get("ADMIN_API_KEY", "dara-admin-secret")
@@ -261,7 +291,9 @@ def run_api_checks() -> dict[str, bool]:
                 results[label] = ok
                 icon = PASS if ok else FAIL
                 status_color = "green" if ok else "red"
-                print(f"  {icon} {label:<45} {c(status_color, f'HTTP {r.status_code}')} (expected {expected_status})")
+                print(
+                    f"  {icon} {label:<45} {c(status_color, f'HTTP {r.status_code}')} (expected {expected_status})"
+                )
             except Exception as e:
                 results[label] = False
                 print(f"  {FAIL} {label:<45} {c('red', f'ERROR: {e}')}")
@@ -270,6 +302,7 @@ def run_api_checks() -> dict[str, bool]:
 
 
 # ── Step 7: Summary ───────────────────────────────────────────
+
 
 def print_summary(steps: dict[str, bool]):
     section("Boot Test Summary")
@@ -291,11 +324,22 @@ def print_summary(steps: dict[str, bool]):
 
 # ── Entry point ────────────────────────────────────────────────
 
+
 def main():
     parser = argparse.ArgumentParser(description="DARA Docker Compose Boot Test")
-    parser.add_argument("--skip-docker", action="store_true", help="Skip docker compose up (assume services running)")
-    parser.add_argument("--skip-api-start", action="store_true", help="Skip starting API (assume already running)")
-    parser.add_argument("--api-only", action="store_true", help="Only run API endpoint checks (services + API must be up)")
+    parser.add_argument(
+        "--skip-docker",
+        action="store_true",
+        help="Skip docker compose up (assume services running)",
+    )
+    parser.add_argument(
+        "--skip-api-start", action="store_true", help="Skip starting API (assume already running)"
+    )
+    parser.add_argument(
+        "--api-only",
+        action="store_true",
+        help="Only run API endpoint checks (services + API must be up)",
+    )
     args = parser.parse_args()
 
     steps: dict[str, bool] = {}

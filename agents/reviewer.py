@@ -13,6 +13,7 @@ Confidence gate (existing):
 
 Temperature: 0.0 (strict pass/fail).
 """
+
 from __future__ import annotations
 
 import json
@@ -102,8 +103,9 @@ class ReviewerAgent:
             )
 
         prompt = (
-            self._prompt_template
-            .replace("{{patch_content}}", patch_content[:4000] + security_notes)
+            self._prompt_template.replace(
+                "{{patch_content}}", patch_content[:4000] + security_notes
+            )
             .replace("{{error_class}}", error.get("error_class", ""))
             .replace("{{message}}", error.get("message", "")[:300])
             .replace("{{service}}", error.get("service", "unknown"))
@@ -113,13 +115,16 @@ class ReviewerAgent:
         raw = await self._llm.complete(
             prompt=prompt,
             system="You are a code reviewer. Output ONLY valid JSON. Be strict.",
-            temperature=0.0, max_tokens=1024, priority="high",
+            temperature=0.0,
+            max_tokens=1024,
+            priority="high",
         )
         result = self._parse(raw, fix, audit)
 
         logger.info(
             "ReviewerAgent: score=%.2f rec=%s security_tools=%s",
-            result.quality_score, result.overall_recommendation,
+            result.quality_score,
+            result.overall_recommendation,
             ", ".join(audit.tools_run) or "none",
         )
         return result
@@ -144,8 +149,10 @@ class ReviewerAgent:
             correctness_passes=bool(data.get("correctness_passes", True)),
             security_passes=bool(data.get("security_passes", True)),
             overall_recommendation=rec,
-            rejection_reason=data.get("rejection_reason"),
-            reviewer_notes=data.get("reviewer_notes", "No notes"),
+            rejection_reason=(
+                str(data["rejection_reason"]) if data.get("rejection_reason") is not None else None
+            ),
+            reviewer_notes=str(data.get("reviewer_notes") or "No notes"),
             issues=data.get("issues", []),
             security_audit=audit,
         )

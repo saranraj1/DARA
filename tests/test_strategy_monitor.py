@@ -8,6 +8,7 @@ Covers:
   - flag_for_refresh() skips if already flagged (idempotent)
   - get_dashboard_data() returns dict with failing_classes key
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -18,9 +19,9 @@ import pytest
 
 
 class TestFailingClass:
-
     def _make_fc(self, error_class="null_reference", rejection=5, acceptance=2):
         from agents.strategy_monitor import FailingClass
+
         total = rejection + acceptance
         return FailingClass(
             error_class=error_class,
@@ -47,17 +48,22 @@ class TestFailingClass:
 
 
 class TestStrategyMonitor:
-
     def _monitor(self, neo4j_rows=None, pg_rows=None):
         from agents.strategy_monitor import StrategyMonitor
+
         monitor = StrategyMonitor()
 
         mock_neo4j = MagicMock()
         mock_neo4j.get_failing_classes = AsyncMock(return_value=neo4j_rows or [])
-        mock_neo4j.get_graph_stats = AsyncMock(return_value={
-            "error_patterns": 10, "fix_templates": 7,
-            "code_patterns": 5, "services": 3, "cascades": 2,
-        })
+        mock_neo4j.get_graph_stats = AsyncMock(
+            return_value={
+                "error_patterns": 10,
+                "fix_templates": 7,
+                "code_patterns": 5,
+                "services": 3,
+                "cascades": 2,
+            }
+        )
         monitor._neo4j = mock_neo4j
         monitor._postgres = MagicMock()
         return monitor
@@ -71,17 +77,21 @@ class TestStrategyMonitor:
 
     @pytest.mark.asyncio
     async def test_scan_detects_high_rejection_class(self):
-        monitor = self._monitor(neo4j_rows=[{
-            "error_class": "network_timeout",
-            "rejection_count": 8,
-            "acceptance_count": 2,
-            "dominant_strategy": "network_timeout",
-            "needs_refresh": True,
-            "last_seen": datetime.now(UTC).isoformat(),
-            "signature_hash": "abc123",
-            "template_id": None,
-            "template_success_rate": None,
-        }])
+        monitor = self._monitor(
+            neo4j_rows=[
+                {
+                    "error_class": "network_timeout",
+                    "rejection_count": 8,
+                    "acceptance_count": 2,
+                    "dominant_strategy": "network_timeout",
+                    "needs_refresh": True,
+                    "last_seen": datetime.now(UTC).isoformat(),
+                    "signature_hash": "abc123",
+                    "template_id": None,
+                    "template_success_rate": None,
+                }
+            ]
+        )
         # Patch postgres fallback so no unawaited coroutine warning
         monitor._scan_postgres = AsyncMock(return_value=[])
         result = await monitor.scan()
@@ -92,17 +102,22 @@ class TestStrategyMonitor:
     @pytest.mark.asyncio
     async def test_scan_filters_below_min_samples(self):
         from agents.strategy_monitor import StrategyMonitor
-        monitor = self._monitor(neo4j_rows=[{
-            "error_class": "logic_error",
-            "rejection_count": 2,
-            "acceptance_count": 1,  # only 3 total — below MIN_SAMPLES=5
-            "dominant_strategy": "logic_error",
-            "needs_refresh": False,
-            "last_seen": None,
-            "signature_hash": "def456",
-            "template_id": None,
-            "template_success_rate": None,
-        }])
+
+        monitor = self._monitor(
+            neo4j_rows=[
+                {
+                    "error_class": "logic_error",
+                    "rejection_count": 2,
+                    "acceptance_count": 1,  # only 3 total — below MIN_SAMPLES=5
+                    "dominant_strategy": "logic_error",
+                    "needs_refresh": False,
+                    "last_seen": None,
+                    "signature_hash": "def456",
+                    "template_id": None,
+                    "template_success_rate": None,
+                }
+            ]
+        )
         # Patch postgres fallback so no unawaited coroutine warning
         monitor._scan_postgres = AsyncMock(return_value=[])
         result = await monitor.scan()

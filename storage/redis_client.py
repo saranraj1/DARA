@@ -6,6 +6,7 @@ Wraps redis.asyncio with typed helper methods for:
   - Pipeline state (HSET/HGETALL)
   - Pub/Sub for real-time dashboard
 """
+
 from __future__ import annotations
 
 import json
@@ -85,9 +86,7 @@ class RedisClient:
 
     # ─── Pipeline State Hash ─────────────────────────────────
 
-    async def set_pipeline_state(
-        self, run_id: str, field: str, value: Any
-    ) -> None:
+    async def set_pipeline_state(self, run_id: str, field: str, value: Any) -> None:
         """Store pipeline stage state in a Redis hash."""
         await self._client.hset(
             f"pipeline:{run_id}",
@@ -110,9 +109,7 @@ class RedisClient:
 
     # ─── Rate Limit Counter ──────────────────────────────────
 
-    async def increment_rate_counter(
-        self, key: str, window_seconds: int = 60
-    ) -> int:
+    async def increment_rate_counter(self, key: str, window_seconds: int = 60) -> int:
         """
         Atomic increment + expire (only on first hit) for rate limiting.
         Returns the current count in the window.

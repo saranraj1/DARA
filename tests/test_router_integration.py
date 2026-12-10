@@ -3,6 +3,7 @@ Integration tests for FastAPI routers, JWT lifecycle + revocation,
 HITL fix approval/rejection validation, RepoWorkspaceManager path safety,
 and SandboxRunner Fail-to-Pass verification.
 """
+
 from __future__ import annotations
 
 import json
@@ -122,6 +123,7 @@ class _FakeSession:
                 class _S:
                     def all(self):
                         return rows
+
                 return _S()
 
             def all(self):
@@ -144,12 +146,16 @@ class _FakeSession:
 def _make_fake_postgres():
     pg = MagicMock()
     pg.get_pipeline_stats = AsyncMock(
-        return_value={"total_errors": 2, "fixed": 1, "pending": 1, "escalated": 0, "avg_confidence": 0.9}
+        return_value={
+            "total_errors": 2,
+            "fixed": 1,
+            "pending": 1,
+            "escalated": 0,
+            "avg_confidence": 0.9,
+        }
     )
     pg.list_repo_policies = AsyncMock(return_value=[])
-    pg.upsert_repo_policy = AsyncMock(
-        side_effect=lambda p: {"id": str(uuid.uuid4()), **p}
-    )
+    pg.upsert_repo_policy = AsyncMock(side_effect=lambda p: {"id": str(uuid.uuid4()), **p})
     pg.session = lambda: _FakeSession()
     return pg
 
@@ -172,7 +178,10 @@ class TestAuthLifecycleAndAdminMiddleware:
             patch("storage.redis_client.get_redis", return_value=fake_redis),
             patch("api.routers.admin.get_redis", return_value=fake_redis),
             patch("api.routers.admin.get_postgres", return_value=fake_pg),
-            patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis", AsyncMock(return_value=fake_redis)),
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._get_redis",
+                AsyncMock(return_value=fake_redis),
+            ),
         ):
             client = TestClient(app, raise_server_exceptions=False)
 
@@ -199,22 +208,30 @@ class TestAuthLifecycleAndAdminMiddleware:
             assert bad_use.status_code == 401
 
             # Valid access token accesses /me and /admin/stats
-            me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_tok}"})
+            me_resp = client.get(
+                "/api/v1/auth/me", headers={"Authorization": f"Bearer {access_tok}"}
+            )
             assert me_resp.status_code == 200
             assert me_resp.json()["username"] == settings.admin_username
 
-            stats_resp = client.get("/api/v1/admin/stats", headers={"Authorization": f"Bearer {access_tok}"})
+            stats_resp = client.get(
+                "/api/v1/admin/stats", headers={"Authorization": f"Bearer {access_tok}"}
+            )
             assert stats_resp.status_code == 200
             assert stats_resp.json()["total_errors"] == 2
 
             # Refresh exchanges refresh_token -> new access_token
-            ref_resp = client.post("/api/v1/auth/refresh", headers={"Authorization": f"Bearer {refresh_tok}"})
+            ref_resp = client.post(
+                "/api/v1/auth/refresh", headers={"Authorization": f"Bearer {refresh_tok}"}
+            )
             assert ref_resp.status_code == 200
             new_access = ref_resp.json()["access_token"]
             assert new_access != access_tok
 
             # Logout revokes current access token JTI in Redis
-            out_resp = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {new_access}"})
+            out_resp = client.post(
+                "/api/v1/auth/logout", headers={"Authorization": f"Bearer {new_access}"}
+            )
             assert out_resp.status_code == 200
             assert out_resp.json()["ok"] is True
 
@@ -235,7 +252,10 @@ class TestAuthLifecycleAndAdminMiddleware:
         with (
             patch("api.routers.admin.get_postgres", return_value=fake_pg),
             patch("api.routers.admin.get_redis", return_value=fake_redis),
-            patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis", AsyncMock(return_value=fake_redis)),
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._get_redis",
+                AsyncMock(return_value=fake_redis),
+            ),
         ):
             client = TestClient(app)
             hdrs = {"X-Admin-Token": settings.admin_api_key}
@@ -246,7 +266,9 @@ class TestAuthLifecycleAndAdminMiddleware:
             r_fix = client.get("/api/v1/admin/fixes/not-a-uuid", headers=hdrs)
             assert r_fix.status_code == 422
 
-            r_tr = client.post("/api/v1/admin/reindex?service=dara&repo_path=../../etc", headers=hdrs)
+            r_tr = client.post(
+                "/api/v1/admin/reindex?service=dara&repo_path=../../etc", headers=hdrs
+            )
             assert r_tr.status_code == 400
 
             r_pol = client.put(
@@ -294,15 +316,23 @@ class TestFixApprovalAndWebhookSecurity:
         fake_redis = _InMemoryRedis()
         with (
             patch("api.routers.fixes.get_postgres", return_value=fake_pg),
-            patch("api.events.broadcaster.get_broadcaster", return_value=MagicMock(publish=AsyncMock())),
+            patch(
+                "api.events.broadcaster.get_broadcaster",
+                return_value=MagicMock(publish=AsyncMock()),
+            ),
             patch("storage.postgres.get_postgres", return_value=fake_pg),
-            patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis", AsyncMock(return_value=fake_redis)),
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._get_redis",
+                AsyncMock(return_value=fake_redis),
+            ),
         ):
             client = TestClient(app)
             hdrs = {"X-Admin-Token": settings.admin_api_key}
 
             # Blank reason rejected by Pydantic min_length=1
-            empty_rej = client.post(f"/api/v1/fixes/{fix_id}/reject", headers=hdrs, json={"reason": ""})
+            empty_rej = client.post(
+                f"/api/v1/fixes/{fix_id}/reject", headers=hdrs, json={"reason": ""}
+            )
             assert empty_rej.status_code == 422
 
             # Approve succeeds first time (202 Accepted)
@@ -328,7 +358,10 @@ class TestFixApprovalAndWebhookSecurity:
 
         fake_redis = _InMemoryRedis()
         with (
-            patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis", AsyncMock(return_value=fake_redis)),
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._get_redis",
+                AsyncMock(return_value=fake_redis),
+            ),
             patch("api.routers.webhooks.settings") as mock_settings,
         ):
             mock_settings.slack_signing_secret = ""
@@ -403,13 +436,27 @@ class TestWorkspaceSafetyAndSandboxFailToPass:
         runner = SandboxRunner(repo_path=str(tmp_path))
         exec_calls: list[list[str]] = []
 
-        def fake_exec(sandbox_dir: str, pytest_cmd: list[str]) -> TestRunResult:
+        def fake_exec(sandbox_dir: str, pytest_cmd: list[str], **_kwargs) -> TestRunResult:
             exec_calls.append(pytest_cmd)
             if len(exec_calls) == 1:
                 # Pre-patch repro test MUST fail
-                return TestRunResult(passed=False, test_count=1, tests_passed=0, tests_failed=1, coverage_pct=None, duration_ms=10)
+                return TestRunResult(
+                    passed=False,
+                    test_count=1,
+                    tests_passed=0,
+                    tests_failed=1,
+                    coverage_pct=None,
+                    duration_ms=10,
+                )
             # Post-patch run MUST pass
-            return TestRunResult(passed=True, test_count=1, tests_passed=1, tests_failed=0, coverage_pct=100.0, duration_ms=20)
+            return TestRunResult(
+                passed=True,
+                test_count=1,
+                tests_passed=1,
+                tests_failed=0,
+                coverage_pct=100.0,
+                duration_ms=20,
+            )
 
         with (
             patch.object(runner, "_docker_ok", AsyncMock(return_value=True)),

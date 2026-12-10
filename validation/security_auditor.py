@@ -20,6 +20,7 @@ Severity mapping:
             severity=WARNING → DARA MEDIUM
             severity=INFO → DARA LOW
 """
+
 from __future__ import annotations
 
 import json
@@ -43,9 +44,9 @@ _BANDIT_HIGH_PAIRS = {("HIGH", "HIGH"), ("HIGH", "MEDIUM"), ("MEDIUM", "HIGH")}
 
 @dataclass
 class SecurityFinding:
-    tool: str                          # "bandit" | "semgrep" | "regex"
+    tool: str  # "bandit" | "semgrep" | "regex"
     rule_id: str
-    severity: str                      # "HIGH" | "MEDIUM" | "LOW"
+    severity: str  # "HIGH" | "MEDIUM" | "LOW"
     message: str
     file_path: str
     line: int = 0
@@ -56,7 +57,7 @@ class SecurityFinding:
 
 @dataclass
 class SecurityAuditResult:
-    rejected: bool                                  # True if ANY HIGH finding exists
+    rejected: bool  # True if ANY HIGH finding exists
     has_high_severity: bool
     findings: list[SecurityFinding] = field(default_factory=list)
     tools_run: list[str] = field(default_factory=list)
@@ -79,19 +80,19 @@ class SecurityAuditResult:
 
 # Lightweight regex fallback (mirrors StaticAnalyzer patterns but extended)
 _REGEX_RULES: list[tuple[str, str, str, str]] = [
-    ("eval(",         "R001", "HIGH",   "Use of eval() — arbitrary code execution risk"),
-    ("exec(",         "R002", "HIGH",   "Use of exec() — arbitrary code execution risk"),
-    ("__import__(",   "R003", "MEDIUM", "Dynamic import"),
-    ("shell=True",    "R004", "HIGH",   "subprocess with shell=True — command injection"),
-    ("pickle.loads",  "R005", "HIGH",   "Pickle deserialization — arbitrary object instantiation"),
-    ("yaml.load(",    "R006", "HIGH",   "yaml.load without Loader — code execution risk"),
+    ("eval(", "R001", "HIGH", "Use of eval() — arbitrary code execution risk"),
+    ("exec(", "R002", "HIGH", "Use of exec() — arbitrary code execution risk"),
+    ("__import__(", "R003", "MEDIUM", "Dynamic import"),
+    ("shell=True", "R004", "HIGH", "subprocess with shell=True — command injection"),
+    ("pickle.loads", "R005", "HIGH", "Pickle deserialization — arbitrary object instantiation"),
+    ("yaml.load(", "R006", "HIGH", "yaml.load without Loader — code execution risk"),
     ("subprocess.call(", "R007", "MEDIUM", "Subprocess call — verify input is sanitised"),
-    ("os.system(",    "R008", "HIGH",   "os.system() — command injection risk"),
-    ("MD5(",          "R009", "MEDIUM", "Weak hash algorithm MD5"),
-    ("SHA1(",         "R010", "MEDIUM", "Weak hash algorithm SHA1"),
-    ("password =",    "R011", "MEDIUM", "Potential hardcoded password"),
-    ("secret =",      "R012", "MEDIUM", "Potential hardcoded secret"),
-    ("# nosec",       "R013", "LOW",    "Security check suppression — review manually"),
+    ("os.system(", "R008", "HIGH", "os.system() — command injection risk"),
+    ("MD5(", "R009", "MEDIUM", "Weak hash algorithm MD5"),
+    ("SHA1(", "R010", "MEDIUM", "Weak hash algorithm SHA1"),
+    ("password =", "R011", "MEDIUM", "Potential hardcoded password"),
+    ("secret =", "R012", "MEDIUM", "Potential hardcoded secret"),
+    ("# nosec", "R013", "LOW", "Security check suppression — review manually"),
 ]
 
 
@@ -177,8 +178,7 @@ class SecurityAuditor:
             suffix = ".py"
 
         with tempfile.NamedTemporaryFile(
-            suffix=suffix, mode="w", encoding="utf-8",
-            delete=False, prefix="dara_sec_"
+            suffix=suffix, mode="w", encoding="utf-8", delete=False, prefix="dara_sec_"
         ) as f:
             f.write(content)
             tmp = f.name
@@ -214,7 +214,9 @@ class SecurityAuditor:
         try:
             proc = subprocess.run(
                 ["bandit", "-f", "json", "-q", tmp_path],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
             if not proc.stdout.strip().startswith("{"):
                 return [], False
@@ -228,14 +230,16 @@ class SecurityAuditor:
             sev = issue.get("issue_severity", "LOW").upper()
             conf = issue.get("issue_confidence", "LOW").upper()
             dara_sev = self._bandit_severity(sev, conf)
-            findings.append(SecurityFinding(
-                tool="bandit",
-                rule_id=issue.get("test_id", "B000"),
-                severity=dara_sev,
-                message=issue.get("issue_text", ""),
-                file_path=file_path,
-                line=issue.get("line_number", 0),
-            ))
+            findings.append(
+                SecurityFinding(
+                    tool="bandit",
+                    rule_id=issue.get("test_id", "B000"),
+                    severity=dara_sev,
+                    message=issue.get("issue_text", ""),
+                    file_path=file_path,
+                    line=issue.get("line_number", 0),
+                )
+            )
         return findings, True
 
     def _run_bandit(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
@@ -260,11 +264,17 @@ class SecurityAuditor:
         try:
             proc = subprocess.run(
                 [
-                    "semgrep", "--config", SEMGREP_CONFIG,
-                    "--json", "--quiet", "--no-git-ignore",
+                    "semgrep",
+                    "--config",
+                    SEMGREP_CONFIG,
+                    "--json",
+                    "--quiet",
+                    "--no-git-ignore",
                     tmp_path,
                 ],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
             if not proc.stdout.strip().startswith("{"):
                 return [], False
@@ -278,14 +288,16 @@ class SecurityAuditor:
             extra = result.get("extra", {})
             raw_sev = extra.get("severity", "INFO").upper()
             dara_sev = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}.get(raw_sev, "LOW")
-            findings.append(SecurityFinding(
-                tool="semgrep",
-                rule_id=result.get("check_id", "unknown"),
-                severity=dara_sev,
-                message=extra.get("message", ""),
-                file_path=file_path,
-                line=result.get("start", {}).get("line", 0),
-            ))
+            findings.append(
+                SecurityFinding(
+                    tool="semgrep",
+                    rule_id=result.get("check_id", "unknown"),
+                    severity=dara_sev,
+                    message=extra.get("message", ""),
+                    file_path=file_path,
+                    line=result.get("start", {}).get("line", 0),
+                )
+            )
         return findings, True
 
     def _run_semgrep(self, tmp_path: str, file_path: str) -> list[SecurityFinding]:
@@ -301,20 +313,23 @@ class SecurityAuditor:
         for line_no, line in enumerate(content.splitlines(), 1):
             for pattern, rule_id, severity, message in _REGEX_RULES:
                 if pattern in line:
-                    findings.append(SecurityFinding(
-                        tool="regex",
-                        rule_id=rule_id,
-                        severity=severity,
-                        message=message,
-                        file_path=file_path,
-                        line=line_no,
-                    ))
+                    findings.append(
+                        SecurityFinding(
+                            tool="regex",
+                            rule_id=rule_id,
+                            severity=severity,
+                            message=message,
+                            file_path=file_path,
+                            line=line_no,
+                        )
+                    )
         return findings
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Utility
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def _extract_patched_content(unified_diff: str) -> str:
     """Reconstruct patched file content from a unified diff."""

@@ -1,4 +1,5 @@
 """DARA - Celery worker app with Redis broker"""
+
 from __future__ import annotations
 
 import logging

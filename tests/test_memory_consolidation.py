@@ -9,6 +9,7 @@ Covers:
   - on_fix_accepted: calls neo4j.link_fix_to_pattern with outcome='accepted'
   - on_fix_rejected: calls neo4j.increment_pattern_rejection
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -20,6 +21,7 @@ import pytest
 
 def _make_agent():
     from agents.memory_consolidation import MemoryConsolidationAgent
+
     mock_neo4j = MagicMock()
     mock_neo4j.upsert_error_pattern = AsyncMock()
     mock_neo4j.upsert_fix_template = AsyncMock()
@@ -31,10 +33,12 @@ def _make_agent():
     mock_neo4j.link_code_to_error = AsyncMock()
 
     mock_pg = MagicMock()
-    mock_pg.session = MagicMock(return_value=MagicMock(
-        __aenter__=AsyncMock(return_value=MagicMock(execute=AsyncMock())),
-        __aexit__=AsyncMock(return_value=False),
-    ))
+    mock_pg.session = MagicMock(
+        return_value=MagicMock(
+            __aenter__=AsyncMock(return_value=MagicMock(execute=AsyncMock())),
+            __aexit__=AsyncMock(return_value=False),
+        )
+    )
 
     return MemoryConsolidationAgent(neo4j=mock_neo4j, postgres=mock_pg), mock_neo4j
 
@@ -59,9 +63,9 @@ def _make_root_cause(rc="Object was None at line 42"):
 
 
 class TestSignatureHash:
-
     def test_same_inputs_produce_same_hash(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         error = {"error_class": "null_reference"}
         rc = _make_root_cause()
@@ -71,6 +75,7 @@ class TestSignatureHash:
 
     def test_different_class_different_hash(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         rc = _make_root_cause()
         h1 = agent._compute_signature_hash({"error_class": "null_reference"}, rc)
@@ -79,20 +84,22 @@ class TestSignatureHash:
 
     def test_hash_is_32_chars(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         h = agent._compute_signature_hash({"error_class": "db_error"}, _make_root_cause())
         assert len(h) == 32
 
 
 class TestCodePatternExtraction:
-
     def test_empty_bundle_returns_none(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         assert agent._extract_code_pattern(None) is None
 
     def test_short_code_returns_none(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         bundle = SimpleNamespace(erroring_code="x = 1", language="python", erroring_function="f")
         # < 20 chars
@@ -100,6 +107,7 @@ class TestCodePatternExtraction:
 
     def test_valid_python_returns_code_pattern(self):
         from agents.memory_consolidation import MemoryConsolidationAgent
+
         agent = MemoryConsolidationAgent()
         bundle = SimpleNamespace(
             erroring_code="def charge_card(amount):\n    if amount is None:\n        raise ValueError('amount')\n    return process(amount)",
@@ -113,7 +121,6 @@ class TestCodePatternExtraction:
 
 
 class TestConsolidationCallchain:
-
     @pytest.mark.asyncio
     async def test_on_fix_accepted_calls_upsert_pattern(self):
         agent, neo4j = _make_agent()

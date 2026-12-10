@@ -1,4 +1,5 @@
 """DARA — API models for error ingestion and responses."""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class ErrorIngestRequest(BaseModel):
     """Payload schema for direct API error submission."""
+
     error_class: str = Field(..., min_length=1, max_length=100)
     message: str = Field(..., min_length=1)
     stack_trace: str | None = None
@@ -33,6 +35,7 @@ class ErrorIngestRequest(BaseModel):
 
 class NormalizedError(BaseModel):
     """Internal canonical error representation after normalization."""
+
     id: str
     error_class: str
     message: str
@@ -53,6 +56,7 @@ class NormalizedError(BaseModel):
 
 class ErrorResponse(BaseModel):
     """API response for a stored error."""
+
     id: UUID
     error_class: str
     message: str
@@ -66,6 +70,7 @@ class ErrorResponse(BaseModel):
 
 class ErrorIngestResponse(BaseModel):
     """Response returned immediately after ingestion."""
+
     id: str
     status: str = "queued"
     message: str = "Error accepted for analysis"
@@ -74,5 +79,7 @@ class ErrorIngestResponse(BaseModel):
 
     def model_post_init(self, __context) -> None:
         if self.deduplicated:
-            object.__setattr__(self, "message", f"Duplicate detected — existing pipeline is {self.existing_status}")
+            object.__setattr__(
+                self, "message", f"Duplicate detected — existing pipeline is {self.existing_status}"
+            )
             object.__setattr__(self, "status", self.existing_status or "active")

@@ -3,6 +3,7 @@ DARA — Neo4j Async Graph Client
 Handles connections, Cypher query execution, and batch operations
 for the call graph and institutional memory graph.
 """
+
 from __future__ import annotations
 
 import logging
@@ -45,9 +46,7 @@ class Neo4jClient:
 
     # ─── Core Query Execution ────────────────────────────────
 
-    async def execute_query(
-        self, cypher: str, params: dict[str, Any] | None = None
-    ) -> list[dict]:
+    async def execute_query(self, cypher: str, params: dict[str, Any] | None = None) -> list[dict]:
         """
         Execute a Cypher query and return list of record dicts.
         Automatically uses a new session per call.
@@ -57,10 +56,9 @@ class Neo4jClient:
             records: list[Record] = await result.fetch(-1)
             return [dict(record) for record in records]
 
-    async def execute_write(
-        self, cypher: str, params: dict[str, Any] | None = None
-    ) -> list[dict]:
+    async def execute_write(self, cypher: str, params: dict[str, Any] | None = None) -> list[dict]:
         """Execute a write transaction with automatic retry on transient errors."""
+
         async def _tx_fn(tx):
             result = await tx.run(cypher, params or {})
             records = await result.fetch(-1)
@@ -94,6 +92,7 @@ class Neo4jClient:
     async def create_indexes(self) -> None:
         """Create all required Neo4j indexes on first startup."""
         from graph.queries import INDEXES
+
         for cypher in INDEXES:
             try:
                 await self.execute_write(cypher)
@@ -110,6 +109,7 @@ class Neo4jClient:
     ) -> None:
         """Create or update a Service node in Neo4j."""
         from graph.queries import UPSERT_SERVICE
+
         await self.execute_write(
             UPSERT_SERVICE,
             {"name": name, "repo_full_name": repo_full_name, "language": language},
@@ -125,6 +125,7 @@ class Neo4jClient:
     ) -> None:
         """Upsert a CALLS relationship between two Service nodes."""
         from graph.queries import UPSERT_SERVICE_CALL_EDGE
+
         await self.execute_write(
             UPSERT_SERVICE_CALL_EDGE,
             {
@@ -136,22 +137,20 @@ class Neo4jClient:
             },
         )
 
-    async def get_upstream_services(
-        self, service_name: str, max_hops: int = 3
-    ) -> list[dict]:
+    async def get_upstream_services(self, service_name: str, max_hops: int = 3) -> list[dict]:
         """Return all services that call this service (transitively)."""
         from graph.queries import GET_UPSTREAM_SERVICES
+
         hops = max(1, min(int(max_hops), 5))
         return await self.execute_query(
             GET_UPSTREAM_SERVICES.format(hops=hops),
             {"name": service_name},
         )
 
-    async def get_downstream_services(
-        self, service_name: str, max_hops: int = 3
-    ) -> list[dict]:
+    async def get_downstream_services(self, service_name: str, max_hops: int = 3) -> list[dict]:
         """Return all services this service calls (transitively)."""
         from graph.queries import GET_DOWNSTREAM_SERVICES
+
         hops = max(1, min(int(max_hops), 5))
         return await self.execute_query(
             GET_DOWNSTREAM_SERVICES.format(hops=hops),
@@ -161,15 +160,14 @@ class Neo4jClient:
     async def get_full_topology(self) -> dict:
         """Return full service graph as {nodes, edges}."""
         from graph.queries import GET_ALL_SERVICE_NODES, GET_FULL_TOPOLOGY
+
         edges = await self.execute_query(GET_FULL_TOPOLOGY)
         nodes = await self.execute_query(GET_ALL_SERVICE_NODES)
         return {"nodes": nodes, "edges": edges}
 
     # ─── Call Graph Operations ───────────────────────────────
 
-    async def get_callers(
-        self, function_name: str, service: str, max_hops: int = 3
-    ) -> list[dict]:
+    async def get_callers(self, function_name: str, service: str, max_hops: int = 3) -> list[dict]:
         """Return all functions that transitively call the given function."""
         hops = max(1, min(int(max_hops), 5))
         cypher = f"""
@@ -188,9 +186,7 @@ class Neo4jClient:
             {"name": function_name, "service": service},
         )
 
-    async def store_call_edge(
-        self, caller_id: str, callee_id: str
-    ) -> None:
+    async def store_call_edge(self, caller_id: str, callee_id: str) -> None:
         cypher = """
         MERGE (a:Function {id: $caller_id})
         MERGE (b:Function {id: $callee_id})
@@ -211,6 +207,7 @@ class Neo4jClient:
     ) -> None:
         """Persist or update a FailureCascade node. Also links to root Service."""
         from graph.queries import LINK_CASCADE_TO_SERVICE, STORE_FAILURE_CASCADE
+
         await self.execute_write(
             STORE_FAILURE_CASCADE,
             {
@@ -238,6 +235,7 @@ class Neo4jClient:
     ) -> list[dict]:
         """Find past cascades with the same root service."""
         from graph.queries import FIND_SIMILAR_CASCADES
+
         return await self.execute_query(
             FIND_SIMILAR_CASCADES,
             {
@@ -267,6 +265,7 @@ class Neo4jClient:
     async def create_memory_indexes(self) -> None:
         """Create Phase 3 Neo4j indexes for memory graph nodes."""
         from graph.queries import MEMORY_GRAPH_INDEXES
+
         for cypher in MEMORY_GRAPH_INDEXES:
             try:
                 await self.execute_write(cypher)
@@ -282,6 +281,7 @@ class Neo4jClient:
     ) -> None:
         """Merge an ErrorPattern node. Updates frequency and avg_confidence on match."""
         from graph.queries import UPSERT_ERROR_PATTERN
+
         await self.execute_write(
             UPSERT_ERROR_PATTERN,
             {
@@ -301,6 +301,7 @@ class Neo4jClient:
     ) -> None:
         """Merge a FixTemplate node — creates on first use, updates last_used on match."""
         from graph.queries import UPSERT_FIX_TEMPLATE
+
         await self.execute_write(
             UPSERT_FIX_TEMPLATE,
             {
@@ -319,6 +320,7 @@ class Neo4jClient:
     ) -> None:
         """Increment acceptance/rejection counters and recompute success_rate."""
         from graph.queries import UPDATE_FIX_TEMPLATE_OUTCOME
+
         await self.execute_write(
             UPDATE_FIX_TEMPLATE_OUTCOME,
             {"template_id": template_id, "accepted": accepted, "rejected": rejected},
@@ -334,6 +336,7 @@ class Neo4jClient:
     ) -> None:
         """Create or update RESOLVED_BY edge between ErrorPattern and FixTemplate."""
         from graph.queries import LINK_FIX_TO_PATTERN
+
         await self.execute_write(
             LINK_FIX_TO_PATTERN,
             {
@@ -350,6 +353,7 @@ class Neo4jClient:
     ) -> None:
         """Increment rejection_count and flip needs_refresh if rate exceeds threshold."""
         from graph.queries import INCREMENT_PATTERN_REJECTION
+
         await self.execute_write(
             INCREMENT_PATTERN_REJECTION,
             {"signature_hash": signature_hash, "threshold": threshold},
@@ -358,6 +362,7 @@ class Neo4jClient:
     async def increment_pattern_acceptance(self, signature_hash: str) -> None:
         """Increment acceptance_count on an ErrorPattern."""
         from graph.queries import INCREMENT_PATTERN_ACCEPTANCE
+
         await self.execute_write(
             INCREMENT_PATTERN_ACCEPTANCE,
             {"signature_hash": signature_hash},
@@ -371,6 +376,7 @@ class Neo4jClient:
     ) -> None:
         """Create SUPERSEDED_BY edge and update statuses (old→retired, new→active)."""
         from graph.queries import SUPERSEDE_TEMPLATE
+
         await self.execute_write(
             SUPERSEDE_TEMPLATE,
             {
@@ -389,6 +395,7 @@ class Neo4jClient:
     ) -> None:
         """Merge a CodePattern node (structural AST pattern reuse tracking)."""
         from graph.queries import UPSERT_CODE_PATTERN
+
         await self.execute_write(
             UPSERT_CODE_PATTERN,
             {
@@ -399,11 +406,10 @@ class Neo4jClient:
             },
         )
 
-    async def link_code_to_error(
-        self, ast_hash: str, signature_hash: str
-    ) -> None:
+    async def link_code_to_error(self, ast_hash: str, signature_hash: str) -> None:
         """Create ASSOCIATED_WITH edge between CodePattern and ErrorPattern."""
         from graph.queries import LINK_CODE_TO_ERROR
+
         await self.execute_write(
             LINK_CODE_TO_ERROR,
             {"ast_hash": ast_hash, "signature_hash": signature_hash},
@@ -421,6 +427,7 @@ class Neo4jClient:
         Returns None if no qualifying template exists.
         """
         from graph.queries import GET_BEST_TEMPLATE
+
         results = await self.execute_query(
             GET_BEST_TEMPLATE,
             {
@@ -441,6 +448,7 @@ class Neo4jClient:
         Used by StrategyMonitor to identify which classes need new strategies.
         """
         from graph.queries import GET_FAILING_CLASSES
+
         return await self.execute_query(
             GET_FAILING_CLASSES,
             {"threshold": threshold, "min_samples": min_samples},
@@ -453,11 +461,13 @@ class Neo4jClient:
         """
         try:
             from graph.queries import GET_GRAPH_STATS_SIMPLE
+
             rows = await self.execute_query(GET_GRAPH_STATS_SIMPLE)
             if rows:
                 stats = rows[0]
                 try:
                     from monitoring.metrics import memory_graph_nodes
+
                     for node_type, count in stats.items():
                         memory_graph_nodes.labels(node_type=str(node_type)).set(float(count or 0))
                 except Exception:
@@ -483,5 +493,3 @@ def get_neo4j() -> Neo4jClient:
         s = get_settings()
         _neo4j_instance = Neo4jClient(s.neo4j_uri, s.neo4j_user, s.neo4j_password)
     return _neo4j_instance
-
-

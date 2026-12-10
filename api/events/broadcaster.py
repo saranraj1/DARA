@@ -1,6 +1,7 @@
 """
 DARA — Server-Sent Events broadcaster (Redis Pub/Sub + in-process fan-out).
 """
+
 from __future__ import annotations
 
 import asyncio

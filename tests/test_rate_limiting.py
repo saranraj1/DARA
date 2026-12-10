@@ -9,6 +9,7 @@ Covers:
 
 Tests use FastAPI TestClient with mock Redis.
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -19,11 +20,11 @@ import pytest
 
 
 class TestRateLimitMiddleware:
-
     def _app(self):
         from fastapi import FastAPI
 
         from api.middleware.rate_limit import RateLimitMiddleware
+
         app = FastAPI()
         app.add_middleware(RateLimitMiddleware)
 
@@ -39,6 +40,7 @@ class TestRateLimitMiddleware:
 
     def test_dev_token_bypasses_rate_limit(self):
         from fastapi.testclient import TestClient
+
         client = TestClient(self._app())
         # Dev token should always pass
         for _ in range(5):
@@ -47,6 +49,7 @@ class TestRateLimitMiddleware:
 
     def test_exempt_path_bypasses_rate_limit(self):
         from fastapi.testclient import TestClient
+
         client = TestClient(self._app())
         # /health is always exempt
         r = client.get("/health")
@@ -70,10 +73,16 @@ class TestRateLimitMiddleware:
         mock_redis.pipeline = MagicMock(return_value=mock_pipeline)
 
         app = self._app()
-        with patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis",
-                   AsyncMock(return_value=mock_redis)), \
-             patch("api.middleware.rate_limit.RateLimitMiddleware._check_and_increment",
-                   AsyncMock(return_value=100)):
+        with (
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._get_redis",
+                AsyncMock(return_value=mock_redis),
+            ),
+            patch(
+                "api.middleware.rate_limit.RateLimitMiddleware._check_and_increment",
+                AsyncMock(return_value=100),
+            ),
+        ):
             client = TestClient(app, raise_server_exceptions=False)
             r = client.get("/api/test", headers={"X-API-Key": "overloaded-key"})
             assert r.status_code == 429
@@ -81,9 +90,11 @@ class TestRateLimitMiddleware:
 
     def test_redis_unavailable_allows_request(self):
         from fastapi.testclient import TestClient
+
         app = self._app()
-        with patch("api.middleware.rate_limit.RateLimitMiddleware._get_redis",
-                   AsyncMock(return_value=None)):
+        with patch(
+            "api.middleware.rate_limit.RateLimitMiddleware._get_redis", AsyncMock(return_value=None)
+        ):
             client = TestClient(app)
             r = client.get("/api/test")
             assert r.status_code == 200
@@ -94,6 +105,7 @@ class TestRateLimitMiddleware:
         from fastapi import FastAPI
 
         from api.middleware.rate_limit import RateLimitMiddleware
+
         mw = RateLimitMiddleware(app=FastAPI())
 
         mock_pipeline = MagicMock()

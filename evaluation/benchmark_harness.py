@@ -16,6 +16,7 @@ Features:
   4. Telemetry and metric calculations (Resolution rate, Auto-approve precision, False positive auto-merge rate, Latency).
   5. JSON and CSV export formats for scientific reproducibility.
 """
+
 from __future__ import annotations
 
 import csv
@@ -218,6 +219,7 @@ class BenchmarkHarness:
         # If live orchestrator provided, use it
         if orchestrator is not None:
             from unittest.mock import MagicMock
+
             error_dict = {
                 "id": f"bm-{case.case_id.lower()}",
                 "error_class": case.error_class,
@@ -238,11 +240,19 @@ class BenchmarkHarness:
                 duration_ms = int((time.perf_counter() - t0) * 1000)
 
                 # Ground truth comparison
-                confidence = pipeline_res.fix.confidence_retained if pipeline_res.fix else (
-                    pipeline_res.root_cause.confidence if pipeline_res.root_cause else 0.0
+                confidence = (
+                    pipeline_res.fix.confidence_retained
+                    if pipeline_res.fix
+                    else (pipeline_res.root_cause.confidence if pipeline_res.root_cause else 0.0)
                 )
-                strategy = pipeline_res.fix.strategy if pipeline_res.fix else (
-                    pipeline_res.root_cause.suggested_strategy if pipeline_res.root_cause else "none"
+                strategy = (
+                    pipeline_res.fix.strategy
+                    if pipeline_res.fix
+                    else (
+                        pipeline_res.root_cause.suggested_strategy
+                        if pipeline_res.root_cause
+                        else "none"
+                    )
                 )
 
                 # Failure categorization
@@ -250,7 +260,11 @@ class BenchmarkHarness:
                 if pipeline_res.status == "security_blocked":
                     category = "security_blocked"
                 elif pipeline_res.status == "escalated":
-                    category = "escalation_expected" if case.expected_escalation else "model_reasoning_failure"
+                    category = (
+                        "escalation_expected"
+                        if case.expected_escalation
+                        else "model_reasoning_failure"
+                    )
                 elif pipeline_res.validation and not pipeline_res.validation.passed:
                     category = "test_suite_limitation"
 
@@ -269,12 +283,19 @@ class BenchmarkHarness:
                     confidence=confidence,
                     strategy=strategy,
                     escalation_trigger=pipeline_res.escalation_trigger,
-                    sandbox_passed=pipeline_res.validation.sandbox_passed if pipeline_res.validation else True,
+                    sandbox_passed=pipeline_res.validation.sandbox_passed
+                    if pipeline_res.validation
+                    else True,
                     sandbox_iterations=pipeline_res.sandbox_iterations,
-                    security_passed=pipeline_res.review.security_passes if pipeline_res.review else True,
+                    security_passed=pipeline_res.review.security_passes
+                    if pipeline_res.review
+                    else True,
                     security_retries=pipeline_res.security_retries,
                     auto_approved=auto_approved,
-                    ground_truth_match=(strategy == case.expected_strategy or pipeline_res.status in ("fixed", "template_hit")),
+                    ground_truth_match=(
+                        strategy == case.expected_strategy
+                        or pipeline_res.status in ("fixed", "template_hit")
+                    ),
                     failure_category=category,
                     execution_duration_ms=duration_ms,
                 )
@@ -403,7 +424,9 @@ class BenchmarkHarness:
             return {}
 
         fixed = sum(1 for r in results if r.pipeline_status in ("fixed", "template_hit"))
-        escalated = sum(1 for r in results if r.pipeline_status in ("escalated", "security_blocked"))
+        escalated = sum(
+            1 for r in results if r.pipeline_status in ("escalated", "security_blocked")
+        )
         auto_approved = sum(1 for r in results if r.auto_approved)
         gt_matches = sum(1 for r in results if r.ground_truth_match)
 

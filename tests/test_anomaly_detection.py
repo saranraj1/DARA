@@ -9,6 +9,7 @@ Covers:
   - run_full_scan: returns empty when no active services
   - detect_latency_spike: returns None when no data
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -18,12 +19,15 @@ import pytest
 
 
 class TestBaselineStats:
-
     def _baseline(self, mean, stddev, sample_count):
         from monitoring.anomaly_detector import BaselineStats
+
         return BaselineStats(
-            service_name="svc", metric_name="avg_latency_ms",
-            mean=mean, stddev=stddev, sample_count=sample_count,
+            service_name="svc",
+            metric_name="avg_latency_ms",
+            mean=mean,
+            stddev=stddev,
+            sample_count=sample_count,
         )
 
     def test_is_usable_false_zero_stddev(self):
@@ -40,9 +44,9 @@ class TestBaselineStats:
 
 
 class TestAnomalyAlertData:
-
     def _alert(self, z_score):
         from monitoring.anomaly_detector import AnomalyAlertData
+
         return AnomalyAlertData(
             service_name="api-svc",
             alert_type="latency_spike",
@@ -67,7 +71,6 @@ class TestAnomalyAlertData:
 
 
 class TestGatherSafe:
-
     @pytest.mark.asyncio
     async def test_exceptions_return_none(self):
 
@@ -85,9 +88,9 @@ class TestGatherSafe:
 
 
 class TestAnomalyDetector:
-
     def _detector(self):
         from monitoring.anomaly_detector import AnomalyDetector
+
         detector = AnomalyDetector()
         detector._get_active_services = AsyncMock(return_value=[])
         return detector

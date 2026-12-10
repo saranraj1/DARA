@@ -1,6 +1,6 @@
-import urllib.request
 import json
 import time
+import urllib.request
 
 url = "http://localhost:8000/api/v1/errors/ingest"
 
@@ -13,7 +13,7 @@ errors = [
         "severity": "high",
         "stack_trace": "Traceback (most recent call last):\n  File auth/rbac.py, line 58, in check_permission\n    raise PermissionError(msg)\nPermissionError: guest cannot access /users/delete",
         "file_path": "auth/rbac.py",
-        "line_number": 58
+        "line_number": 58,
     },
     {
         "service": "search-service",
@@ -23,7 +23,7 @@ errors = [
         "severity": "critical",
         "stack_trace": "Traceback (most recent call last):\n  File search/indexer.py, line 134, in build_index\n    self.index.append(doc.vector)\nMemoryError",
         "file_path": "search/indexer.py",
-        "line_number": 134
+        "line_number": 134,
     },
     {
         "service": "billing-service",
@@ -33,8 +33,8 @@ errors = [
         "severity": "critical",
         "stack_trace": "Traceback (most recent call last):\n  File billing/invoice.py, line 77, in create_invoice\n    record.amount = Decimal(raw_amount)\nOverflowError: value exceeds max decimal precision",
         "file_path": "billing/invoice.py",
-        "line_number": 77
-    }
+        "line_number": 77,
+    },
 ]
 
 print("=" * 52)
@@ -48,7 +48,7 @@ for i, err in enumerate(errors, 1):
         url,
         data=json.dumps(err).encode("utf-8"),
         headers={"Content-Type": "application/json"},
-        method="POST"
+        method="POST",
     )
     try:
         res = urllib.request.urlopen(req, timeout=15)

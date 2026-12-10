@@ -27,6 +27,7 @@ Usage (called from agents/memory.py):
     consolidation = MemoryConsolidationAgent(neo4j=..., postgres=...)
     asyncio.create_task(consolidation.on_fix_accepted(error, fix, root_cause, bundle))
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -44,6 +45,7 @@ REFRESH_THRESHOLD = 0.40
 @dataclass
 class CodePatternData:
     """Extracted AST structural pattern from an erroring function."""
+
     ast_hash: str
     language: str
     pattern_type: str
@@ -64,12 +66,14 @@ class MemoryConsolidationAgent:
         if self._neo4j:
             return self._neo4j
         from storage.neo4j_client import get_neo4j
+
         return get_neo4j()
 
     def _get_pg(self):
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -77,9 +81,9 @@ class MemoryConsolidationAgent:
     async def on_fix_accepted(
         self,
         error: dict,
-        fix,        # Fix dataclass from agent_schemas
-        root_cause, # RootCauseResult
-        bundle,     # ContextBundle
+        fix,  # Fix dataclass from agent_schemas
+        root_cause,  # RootCauseResult
+        bundle,  # ContextBundle
         pipeline_run_id: str | None = None,
     ) -> None:
         """
@@ -90,7 +94,9 @@ class MemoryConsolidationAgent:
             error_class = error.get("error_class", "unknown")
             sig_hash = self._compute_signature_hash(error, root_cause)
             template_id = self._compute_template_id(fix, error_class)
-            strategy = getattr(fix, "strategy", root_cause.suggested_strategy if root_cause else "unknown")
+            strategy = getattr(
+                fix, "strategy", root_cause.suggested_strategy if root_cause else "unknown"
+            )
             confidence = getattr(fix, "confidence_retained", 0.75)
             fix_explanation = getattr(fix, "fix_explanation", "")
 
@@ -123,9 +129,7 @@ class MemoryConsolidationAgent:
 
             # 4. Update counters
             await neo4j.increment_pattern_acceptance(sig_hash)
-            await neo4j.update_fix_template_outcome(
-                template_id=template_id, accepted=1, rejected=0
-            )
+            await neo4j.update_fix_template_outcome(template_id=template_id, accepted=1, rejected=0)
 
             # 5. Optionally extract and store code pattern
             code_pattern = self._extract_code_pattern(bundle)
@@ -147,7 +151,9 @@ class MemoryConsolidationAgent:
 
             logger.info(
                 "MemoryConsolidation: ACCEPTED %s sig=%s template=%s",
-                error_class, sig_hash[:12], template_id[:12],
+                error_class,
+                sig_hash[:12],
+                template_id[:12],
             )
 
         except Exception as e:
@@ -183,9 +189,7 @@ class MemoryConsolidationAgent:
             )
 
             # Increment rejection (auto-flags needs_refresh at threshold)
-            await neo4j.increment_pattern_rejection(
-                sig_hash, threshold=REFRESH_THRESHOLD
-            )
+            await neo4j.increment_pattern_rejection(sig_hash, threshold=REFRESH_THRESHOLD)
 
             # Update template rejection counter if template exists
             if template_id:
@@ -209,7 +213,9 @@ class MemoryConsolidationAgent:
 
             logger.info(
                 "MemoryConsolidation: REJECTED %s sig=%s reason=%s",
-                error_class, sig_hash[:12], reason[:100],
+                error_class,
+                sig_hash[:12],
+                reason[:100],
             )
 
         except Exception as e:
@@ -235,16 +241,12 @@ class MemoryConsolidationAgent:
         Uses fix.fix_id if available (UUID), else hashes the explanation.
         """
         if fix is None:
-            return hashlib.sha256(
-                f"{error_class}|no_fix".encode()
-            ).hexdigest()[:20]
+            return hashlib.sha256(f"{error_class}|no_fix".encode()).hexdigest()[:20]
         fix_id = getattr(fix, "fix_id", None) or getattr(fix, "error_id", None)
         if fix_id:
             return str(fix_id)[:36]
         explanation = getattr(fix, "fix_explanation", "")[:200]
-        return hashlib.sha256(
-            f"{error_class}|{explanation}".encode()
-        ).hexdigest()[:20]
+        return hashlib.sha256(f"{error_class}|{explanation}".encode()).hexdigest()[:20]
 
     def _extract_code_pattern(self, bundle) -> CodePatternData | None:
         """
@@ -262,6 +264,7 @@ class MemoryConsolidationAgent:
             # (avoids variable name noise; two structurally identical
             #  functions always produce the same hash even if renamed)
             import ast as pyast
+
             tree = pyast.parse(code)
             node_types = "|".join(type(n).__name__ for n in pyast.walk(tree))
             ast_hash = hashlib.sha256(node_types.encode()).hexdigest()[:24]
@@ -300,6 +303,7 @@ class MemoryConsolidationAgent:
             from sqlalchemy import update
 
             from storage.models import PipelineRun
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 await sess.execute(

@@ -24,6 +24,7 @@ Usage:
     bundle = await builder.build(cascade, context_bundle)
     # bundle.service_contexts["payment-svc"].erroring_function
 """
+
 from __future__ import annotations
 
 import logging
@@ -35,18 +36,20 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ServiceContext:
     """Context fetched from a single service's codebase."""
+
     service_name: str
     repo_full_name: str
     file_path: str | None
     function_name: str | None
     code_snippet: str | None
     language: str | None = None
-    fetch_status: str = "ok"      # ok | not_found | no_registry | error
+    fetch_status: str = "ok"  # ok | not_found | no_registry | error
 
 
 @dataclass
 class CrossServiceBundle:
     """Aggregated context across all services implicated in a distributed bug."""
+
     trace_id: str
     root_service: str
     service_contexts: dict[str, ServiceContext] = field(default_factory=dict)
@@ -90,6 +93,7 @@ class CrossServiceContextBuilder:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -152,11 +156,15 @@ class CrossServiceContextBuilder:
 
         # Other services: pull from span attributes
         for span in spans:
-            span_dict = span if isinstance(span, dict) else {
-                "service_name": getattr(span, "service_name", None),
-                "status_code": getattr(span, "status_code", None),
-                "attributes": getattr(span, "attributes", {}) or {},
-            }
+            span_dict = (
+                span
+                if isinstance(span, dict)
+                else {
+                    "service_name": getattr(span, "service_name", None),
+                    "status_code": getattr(span, "status_code", None),
+                    "attributes": getattr(span, "attributes", {}) or {},
+                }
+            )
             svc = span_dict.get("service_name")
             if not svc or span_dict.get("status_code") != "ERROR":
                 continue
@@ -174,13 +182,12 @@ class CrossServiceContextBuilder:
             from sqlalchemy import select
 
             from storage.models import ServiceRegistry
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 row = (
                     await sess.execute(
-                        select(ServiceRegistry).where(
-                            ServiceRegistry.service_name == service_name
-                        )
+                        select(ServiceRegistry).where(ServiceRegistry.service_name == service_name)
                     )
                 ).scalar_one_or_none()
                 if not row:
@@ -193,13 +200,12 @@ class CrossServiceContextBuilder:
         except Exception as e:
             logger.warning(
                 "CrossServiceContextBuilder: registry lookup failed for %s: %s",
-                service_name, e,
+                service_name,
+                e,
             )
             return None
 
-    async def _fetch_service_context(
-        self, service_name: str, location: dict
-    ) -> ServiceContext:
+    async def _fetch_service_context(self, service_name: str, location: dict) -> ServiceContext:
         """Fetch erroring file content from GitHub for a given service."""
         registry = await self._get_service_registry(service_name)
         if not registry:
@@ -257,6 +263,7 @@ class CrossServiceContextBuilder:
             import base64
 
             import httpx
+
             url = f"https://api.github.com/repos/{repo_full_name}/contents/{file_path}"
             headers = {
                 "Authorization": f"Bearer {self._token}",
@@ -270,12 +277,16 @@ class CrossServiceContextBuilder:
                     return base64.b64decode(data["content"]).decode("utf-8", errors="replace")
             logger.debug(
                 "CrossServiceContextBuilder: GitHub fetch %d for %s/%s",
-                resp.status_code, repo_full_name, file_path,
+                resp.status_code,
+                repo_full_name,
+                file_path,
             )
             return None
         except Exception as e:
             logger.warning(
                 "CrossServiceContextBuilder: fetch failed %s/%s: %s",
-                repo_full_name, file_path, e,
+                repo_full_name,
+                file_path,
+                e,
             )
             return None

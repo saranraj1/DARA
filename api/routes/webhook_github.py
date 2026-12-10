@@ -22,6 +22,7 @@ GitHub App webhook configuration:
   Secret: value of GITHUB_WEBHOOK_SECRET env var
   Events: Pull requests, Pull request reviews, Pull request review comments
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -40,6 +41,7 @@ router = APIRouter()
 # ──────────────────────────────────────────────────────────────────────────────
 # Signature verification dependency
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 async def _verify_github_signature(
     request: Request,
@@ -65,9 +67,7 @@ async def _verify_github_signature(
         logger.warning("GitHub webhook: missing X-Hub-Signature-256 header")
         raise HTTPException(status_code=403, detail="Missing signature header")
 
-    expected = "sha256=" + hmac.new(
-        secret.encode(), body, hashlib.sha256
-    ).hexdigest()
+    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(expected, x_hub_signature_256):
         logger.warning("GitHub webhook: signature mismatch — possible spoofed request")
@@ -79,6 +79,7 @@ async def _verify_github_signature(
 # ──────────────────────────────────────────────────────────────────────────────
 # Endpoint
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 @router.post(
     "/webhooks/github/pr-feedback",
@@ -100,6 +101,7 @@ async def github_pr_feedback(
     to meet GitHub's 10-second webhook delivery timeout.
     """
     import json
+
     try:
         payload = json.loads(body)
     except Exception:
@@ -127,6 +129,7 @@ async def github_pr_feedback(
 # ──────────────────────────────────────────────────────────────────────────────
 # Background processors
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 async def _process_pr_event(payload: dict) -> None:
     """Handle pull_request closed events (merged or rejected)."""
@@ -173,6 +176,7 @@ def _get_processor():
     from storage.neo4j_client import get_neo4j
     from storage.postgres import get_postgres
     from storage.qdrant_client import get_qdrant
+
     return PRFeedbackProcessor(
         qdrant=get_qdrant(),
         neo4j=get_neo4j(),

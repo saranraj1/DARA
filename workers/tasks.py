@@ -1,4 +1,5 @@
 """DARA - Celery tasks: thin wrappers that delegate to Orchestrator"""
+
 from __future__ import annotations
 
 import asyncio
@@ -52,7 +53,10 @@ def _run(coro):
 
 @celery_app.task(
     name="workers.tasks.analyze_error",
-    bind=True, max_retries=3, default_retry_delay=30, acks_late=True,
+    bind=True,
+    max_retries=3,
+    default_retry_delay=30,
+    acks_late=True,
 )
 def analyze_error(self, error_id: str, priority: str = "P2") -> dict:
     """Full debug pipeline: load → context → debug → fix → validate → review → output."""
@@ -79,7 +83,10 @@ async def _analyze(error_id: str) -> dict:
 
     logger.info(
         "analyze_error done: id=%s status=%s stage=%s fix_id=%s",
-        error_id, result.status, result.stage_reached, result.fix_id,
+        error_id,
+        result.status,
+        result.stage_reached,
+        result.fix_id,
     )
     return {
         "status": result.status,
@@ -102,10 +109,13 @@ async def _analyze(error_id: str) -> dict:
 
 @celery_app.task(
     name="workers.tasks.index_repository",
-    bind=True, max_retries=2, default_retry_delay=60,
+    bind=True,
+    max_retries=2,
+    default_retry_delay=60,
 )
-def index_repository(self, repo_path: str, service_name: str,
-                     file_extensions: list | None = None) -> dict:
+def index_repository(
+    self, repo_path: str, service_name: str, file_extensions: list | None = None
+) -> dict:
     """Walk a repo, chunk all Python files, embed, store in Qdrant."""
     logger.info("index_repository: repo=%s service=%s", repo_path, service_name)
     try:
@@ -157,8 +167,12 @@ async def _index(repo_path: str, service_name: str, extensions: list) -> dict:
 
     indexed = await retriever.index_code_chunks(all_chunks, service=service_name)
     logger.info("index_repository: indexed=%d from %d files", indexed, files)
-    return {"indexed": indexed, "total_chunks": len(all_chunks),
-            "files": files, "service": service_name}
+    return {
+        "indexed": indexed,
+        "total_chunks": len(all_chunks),
+        "files": files,
+        "service": service_name,
+    }
 
 
 # ── Maintenance tasks ──────────────────────────────────────────
@@ -177,6 +191,7 @@ def cleanup_stale_pipelines(self, stale_after_minutes: int = 30) -> dict:
 
 async def _cleanup_stale(minutes: int) -> dict:
     from storage.postgres import get_postgres
+
     pg = get_postgres()
     count = await pg.cleanup_stale_errors(stale_after_minutes=minutes)
     return {"cleaned": count, "stale_after_minutes": minutes}
@@ -258,6 +273,7 @@ def strategy_monitor_scan(self) -> dict:
 
 async def _run_strategy_monitor() -> dict:
     from agents.strategy_monitor import StrategyMonitor
+
     monitor = StrategyMonitor()
     failing = await monitor.scan()
     logger.info("strategy_monitor_scan: flagged=%d classes", len(failing))
@@ -294,11 +310,17 @@ async def _evaluate_strategies() -> dict:
 
     # Find all pairs of variants in TESTING status grouped by error_class
     async with pg.session() as sess:
-        rows = (await sess.execute(
-            select(StrategyVariant)
-            .where(StrategyVariant.status == "testing")
-            .order_by(StrategyVariant.error_class, StrategyVariant.created_at)
-        )).scalars().all()
+        rows = (
+            (
+                await sess.execute(
+                    select(StrategyVariant)
+                    .where(StrategyVariant.status == "testing")
+                    .order_by(StrategyVariant.error_class, StrategyVariant.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
 
     # Group by error_class and pair consecutive variants for A/B test
     by_class: dict[str, list] = {}
@@ -310,15 +332,15 @@ async def _evaluate_strategies() -> dict:
             continue
         # Test first two variants (most recently created pair)
         a, b = variants[0], variants[1]
-        result = await evaluator.run_ab_test(
-            str(a.id), str(b.id), error_class
-        )
+        result = await evaluator.run_ab_test(str(a.id), str(b.id), error_class)
         evaluated += 1
         if result.promoted:
             promoted += 1
         logger.info(
             "run_strategy_evaluations: %s winner=%s promoted=%s",
-            error_class, result.winner, result.promoted,
+            error_class,
+            result.winner,
+            result.promoted,
         )
 
     return {"evaluated": evaluated, "promoted": promoted}
@@ -340,6 +362,7 @@ def run_anomaly_detection(self) -> dict:
 
 async def _detect_anomalies() -> dict:
     from monitoring.anomaly_detector import AnomalyDetector
+
     detector = AnomalyDetector()
     alerts = await detector.run_full_scan()
     logger.info("run_anomaly_detection: %d alerts generated", len(alerts))
@@ -367,6 +390,7 @@ async def _export_triples() -> dict:
     from datetime import datetime, timedelta
 
     from export.fine_tuning_exporter import FineTuningExporter
+
     exporter = FineTuningExporter()
     since = datetime.now(UTC) - timedelta(days=7)
     result = await exporter.export(since_timestamp=since)
@@ -380,4 +404,3 @@ async def _export_triples() -> dict:
         "path": result.minio_path if result else None,
         "dry_run": False,
     }
-

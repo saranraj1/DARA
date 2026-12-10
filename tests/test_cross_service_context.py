@@ -9,6 +9,7 @@ Covers:
   - _fetch_service_context: not_found when no file_path
   - build() returns correct services_fetched count
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -19,9 +20,9 @@ import pytest
 
 
 class TestServiceContext:
-
     def test_service_context_ok_status(self):
         from context.cross_service import ServiceContext
+
         ctx = ServiceContext(
             service_name="payment-svc",
             repo_full_name="org/payment",
@@ -36,6 +37,7 @@ class TestServiceContext:
 
     def test_no_registry_fallback(self):
         from context.cross_service import ServiceContext
+
         ctx = ServiceContext(
             service_name="ghost-svc",
             repo_full_name="unknown",
@@ -49,9 +51,9 @@ class TestServiceContext:
 
 
 class TestCrossServiceBundle:
-
     def _make_bundle(self):
         from context.cross_service import CrossServiceBundle, ServiceContext
+
         bundle = CrossServiceBundle(
             trace_id="trace-abc",
             root_service="api-svc",
@@ -96,14 +98,15 @@ class TestCrossServiceBundle:
 
 
 class TestCrossServiceContextBuilder:
-
     def _builder(self, pg=None):
         from context.cross_service import CrossServiceContextBuilder
+
         return CrossServiceContextBuilder(github_token=None, postgres=pg)
 
     def _make_cascade(self, affected=None):
         """Make a minimal FaultCascade-like object."""
         from types import SimpleNamespace
+
         return SimpleNamespace(
             trace_id="trace-test-cs",
             root_service="api-svc",
@@ -127,11 +130,13 @@ class TestCrossServiceContextBuilder:
     @pytest.mark.asyncio
     async def test_no_file_path_returns_not_found_status(self):
         builder = self._builder()
-        builder._get_service_registry = AsyncMock(return_value={
-            "repo_full_name": "org/payment",
-            "language": "python",
-            "default_branch": "main",
-        })
+        builder._get_service_registry = AsyncMock(
+            return_value={
+                "repo_full_name": "org/payment",
+                "language": "python",
+                "default_branch": "main",
+            }
+        )
         # Cascade has no file_path for payment-svc (not in locations)
         cascade = self._make_cascade(["payment-svc"])
         cascade.root_service = "api-svc"  # root != payment-svc → no span attrs
@@ -143,11 +148,13 @@ class TestCrossServiceContextBuilder:
     @pytest.mark.asyncio
     async def test_github_fetch_skipped_without_token(self):
         builder = self._builder()
-        builder._get_service_registry = AsyncMock(return_value={
-            "repo_full_name": "org/api",
-            "language": "python",
-            "default_branch": "main",
-        })
+        builder._get_service_registry = AsyncMock(
+            return_value={
+                "repo_full_name": "org/api",
+                "language": "python",
+                "default_branch": "main",
+            }
+        )
         cascade = self._make_cascade(["api-svc"])
         bundle = await builder.build(cascade)
         # No token → code_snippet is None, fetch_status = not_found

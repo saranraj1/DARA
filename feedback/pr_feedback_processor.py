@@ -23,6 +23,7 @@ Robustness notes:
   - If fix_id not found the event is silently skipped (not a DARA-managed PR)
   - error_id / error_class are loaded from Postgres via fix_id
 """
+
 from __future__ import annotations
 
 import logging
@@ -40,7 +41,7 @@ _SIG_HASH_RE = re.compile(r"\*\*Signature:\*\*\s*`([^`]+)`", re.IGNORECASE)
 @dataclass
 class FeedbackResult:
     fix_id: str
-    event_type: str          # "merged" | "changes_requested" | "closed"
+    event_type: str  # "merged" | "changes_requested" | "closed"
     qdrant_updated: bool = False
     neo4j_updated: bool = False
     memory_updated: bool = False
@@ -88,12 +89,15 @@ class PRFeedbackProcessor:
         # 2. Qdrant: mark highly_reliable
         if error_id and self._qdrant:
             try:
-                await self._qdrant.set_payload_fields(error_id, {
-                    "outcome": "highly_reliable",
-                    "reliability_score": 1.0,
-                    "human_merged": True,
-                    "fix_id": fix_id,
-                })
+                await self._qdrant.set_payload_fields(
+                    error_id,
+                    {
+                        "outcome": "highly_reliable",
+                        "reliability_score": 1.0,
+                        "human_merged": True,
+                        "fix_id": fix_id,
+                    },
+                )
                 result.qdrant_updated = True
                 logger.info("PRFeedback: Qdrant outcome=highly_reliable error_id=%s", error_id)
             except Exception as exc:
@@ -149,7 +153,9 @@ class PRFeedbackProcessor:
 
         logger.info(
             "PRFeedback: CHANGES_REQUESTED PR #%d fix_id=%s — feeding %d comment(s) back",
-            pr_number, fix_id, len(all_comments),
+            pr_number,
+            fix_id,
+            len(all_comments),
         )
 
         error_id, error_class, sig_hash = await self._load_fix_context(fix_id)
@@ -157,11 +163,14 @@ class PRFeedbackProcessor:
         # 1. Qdrant: store human feedback payload (outcome stays "accepted" until closed)
         if error_id and self._qdrant:
             try:
-                await self._qdrant.set_payload_fields(error_id, {
-                    "outcome": "needs_revision",
-                    "human_feedback": combined_feedback,
-                    "fix_id": fix_id,
-                })
+                await self._qdrant.set_payload_fields(
+                    error_id,
+                    {
+                        "outcome": "needs_revision",
+                        "human_feedback": combined_feedback,
+                        "fix_id": fix_id,
+                    },
+                )
                 result.qdrant_updated = True
                 logger.info("PRFeedback: Qdrant human_feedback stored error_id=%s", error_id)
             except Exception as exc:
@@ -200,7 +209,8 @@ class PRFeedbackProcessor:
 
         logger.warning(
             "PRFeedback: PR #%d CLOSED/REJECTED fix_id=%s → negative_example",
-            pr_number, fix_id,
+            pr_number,
+            fix_id,
         )
 
         error_id, error_class, sig_hash = await self._load_fix_context(fix_id)
@@ -209,12 +219,15 @@ class PRFeedbackProcessor:
         #    search_similar_errors() filters outcome="accepted"; negative_example is excluded
         if error_id and self._qdrant:
             try:
-                await self._qdrant.set_payload_fields(error_id, {
-                    "outcome": "negative_example",
-                    "reliability_score": -1.0,
-                    "human_rejected": True,
-                    "fix_id": fix_id,
-                })
+                await self._qdrant.set_payload_fields(
+                    error_id,
+                    {
+                        "outcome": "negative_example",
+                        "reliability_score": -1.0,
+                        "human_rejected": True,
+                        "fix_id": fix_id,
+                    },
+                )
                 result.qdrant_updated = True
                 logger.info("PRFeedback: Qdrant outcome=negative_example error_id=%s", error_id)
             except Exception as exc:
@@ -259,6 +272,7 @@ class PRFeedbackProcessor:
             return None, None, None
         try:
             import hashlib
+
             fix_row = None
             if callable(getattr(type(self._postgres), "get_fix", None)):
                 fix_row = await self._postgres.get_fix(fix_id)
@@ -287,6 +301,7 @@ class PRFeedbackProcessor:
 # ──────────────────────────────────────────────────────────────────────────────
 # Utilities
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def _extract_fix_id(pr_body: str) -> str | None:
     """Extract fix_id from DARA PR body. Returns None for non-DARA PRs."""

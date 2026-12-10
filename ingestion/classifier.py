@@ -3,6 +3,7 @@ DARA — Error Classifier
 Routes errors to one of 8 classes with priority (P0-P3) assignment.
 Uses rule-based classification first, falls back to LLM for unknown patterns.
 """
+
 from __future__ import annotations
 
 import logging
@@ -16,26 +17,56 @@ logger = logging.getLogger(__name__)
 
 # 8 canonical error classes
 ERROR_CLASSES = [
-    "null_reference",    # None/null access, AttributeError on None
-    "type_mismatch",     # TypeErrors, wrong type passed
-    "import_missing",    # ImportError, ModuleNotFoundError
-    "index_out_of_range",# IndexError, KeyError
-    "network_timeout",   # Connection timeouts, DNS failures
-    "database_error",    # SQL errors, constraint violations
-    "authentication",    # Auth failures, permission denied
-    "logic_error",       # Wrong business logic, algorithm bugs
+    "null_reference",  # None/null access, AttributeError on None
+    "type_mismatch",  # TypeErrors, wrong type passed
+    "import_missing",  # ImportError, ModuleNotFoundError
+    "index_out_of_range",  # IndexError, KeyError
+    "network_timeout",  # Connection timeouts, DNS failures
+    "database_error",  # SQL errors, constraint violations
+    "authentication",  # Auth failures, permission denied
+    "logic_error",  # Wrong business logic, algorithm bugs
 ]
 
 # Rule-based routing: (regex pattern) -> (class, priority, auto_fix_eligible)
 RULES: list[tuple[re.Pattern, str, str, bool]] = [
-    (re.compile(r"NoneType|AttributeError.*None|null.*reference", re.I), "null_reference", "P2", True),
+    (
+        re.compile(r"NoneType|AttributeError.*None|null.*reference", re.I),
+        "null_reference",
+        "P2",
+        True,
+    ),
     (re.compile(r"TypeError|type.*mismatch|expected.*got", re.I), "type_mismatch", "P2", True),
-    (re.compile(r"ImportError|ModuleNotFoundError|No module named", re.I), "import_missing", "P3", True),
+    (
+        re.compile(r"ImportError|ModuleNotFoundError|No module named", re.I),
+        "import_missing",
+        "P3",
+        True,
+    ),
     (re.compile(r"IndexError|KeyError|list.*index.*range", re.I), "index_out_of_range", "P2", True),
-    (re.compile(r"timeout|connection.*refused|ConnectionError|ECONNREFUSED", re.I), "network_timeout", "P1", False),
-    (re.compile(r"IntegrityError|OperationalError|ProgrammingError|psycopg2", re.I), "database_error", "P1", False),
-    (re.compile(r"401|403|Unauthorized|Forbidden|PermissionDenied|AuthError", re.I), "authentication", "P0", False),
-    (re.compile(r"security|injection|XSS|CSRF|overflow|traversal", re.I), "authentication", "P0", False),
+    (
+        re.compile(r"timeout|connection.*refused|ConnectionError|ECONNREFUSED", re.I),
+        "network_timeout",
+        "P1",
+        False,
+    ),
+    (
+        re.compile(r"IntegrityError|OperationalError|ProgrammingError|psycopg2", re.I),
+        "database_error",
+        "P1",
+        False,
+    ),
+    (
+        re.compile(r"401|403|Unauthorized|Forbidden|PermissionDenied|AuthError", re.I),
+        "authentication",
+        "P0",
+        False,
+    ),
+    (
+        re.compile(r"security|injection|XSS|CSRF|overflow|traversal", re.I),
+        "authentication",
+        "P0",
+        False,
+    ),
 ]
 
 
@@ -53,11 +84,16 @@ class ErrorClassifier:
         Classify a normalized error dict.
         Returns augmented dict with: error_class, priority, auto_fix_eligible added.
         """
-        combined_text = " ".join(filter(None, [
-            error.get("error_class", ""),
-            error.get("message", ""),
-            error.get("stack_trace", "")[:500] if error.get("stack_trace") else "",
-        ]))
+        combined_text = " ".join(
+            filter(
+                None,
+                [
+                    error.get("error_class", ""),
+                    error.get("message", ""),
+                    error.get("stack_trace", "")[:500] if error.get("stack_trace") else "",
+                ],
+            )
+        )
 
         # Step 1: Rule-based (fast path — no LLM cost)
         for pattern, class_name, priority, auto_fix in RULES:
@@ -90,7 +126,7 @@ class ErrorClassifier:
 
     async def _llm_classify(self, error: dict, combined_text: str) -> dict:
         prompt = f"""Classify this error into exactly one of these 8 classes:
-{', '.join(ERROR_CLASSES)}
+{", ".join(ERROR_CLASSES)}
 
 Error text:
 {combined_text[:800]}
@@ -109,6 +145,7 @@ P0=security/auth, P1=critical system, P2=standard, P3=minor"""
                 max_tokens=100,
             )
             import json
+
             result = json.loads(raw.strip())
             # Validate class
             if result.get("error_class") not in ERROR_CLASSES:

@@ -16,6 +16,7 @@ Algorithm:
 Wilson score interval provides statistically sound confidence bounds
 (avoids naive p% > q% comparison which fails on small samples).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class EvalStats:
     """Per-variant evaluation statistics."""
+
     variant_id: str
     variant_name: str
     error_class: str
@@ -38,7 +40,7 @@ class EvalStats:
     rejected: int
     total: int
     acceptance_rate: float
-    wilson_lower: float          # Statistical lower bound (conservative estimate)
+    wilson_lower: float  # Statistical lower bound (conservative estimate)
     wilson_upper: float
 
     @property
@@ -50,7 +52,8 @@ class EvalStats:
 @dataclass
 class WinnerResult:
     """Outcome of running an A/B test."""
-    winner: str | None           # "variant_a" | "variant_b" | "draw" | "inconclusive"
+
+    winner: str | None  # "variant_a" | "variant_b" | "draw" | "inconclusive"
     winner_id: str | None
     loser_id: str | None
     confidence: float
@@ -82,9 +85,9 @@ class StrategyEvaluator:
     """
 
     MIN_CASES: int = 10
-    CONFIDENCE_THRESHOLD: float = 0.80   # Must be 80%+ confident to auto-promote
-    Z_95: float = 1.96                   # z-score for 95% CI
-    FEEDBACK_WEIGHT: float = 0.30        # How much feedback can shift the score (max ±0.30)
+    CONFIDENCE_THRESHOLD: float = 0.80  # Must be 80%+ confident to auto-promote
+    Z_95: float = 1.96  # z-score for 95% CI
+    FEEDBACK_WEIGHT: float = 0.30  # How much feedback can shift the score (max ±0.30)
 
     def __init__(self, fixer_agent=None, reviewer_agent=None, neo4j=None, postgres=None) -> None:
         self._fixer = fixer_agent
@@ -98,6 +101,7 @@ class StrategyEvaluator:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     def _get_neo4j(self):
@@ -105,6 +109,7 @@ class StrategyEvaluator:
             return self._neo4j
         try:
             from storage.neo4j_client import get_neo4j
+
             return get_neo4j()
         except Exception:
             return None
@@ -113,6 +118,7 @@ class StrategyEvaluator:
         """Lazy-load StrategyMonitor to avoid circular imports."""
         if self._monitor is None:
             from agents.strategy_monitor import StrategyMonitor
+
             self._monitor = StrategyMonitor(
                 neo4j=self._neo4j,
                 postgres=self._postgres,
@@ -150,9 +156,7 @@ class StrategyEvaluator:
             return "llm_single_file", {}
 
         # Start with base scores (default: 0.5 uniform)
-        scores: dict[str, float] = {
-            s: (base_scores or {}).get(s, 0.5) for s in candidates
-        }
+        scores: dict[str, float] = {s: (base_scores or {}).get(s, 0.5) for s in candidates}
 
         # Fetch real feedback win rates
         monitor = self._get_monitor()
@@ -185,17 +189,22 @@ class StrategyEvaluator:
             logger.debug(
                 "RLHF score: strategy=%s base=%.2f delta=%.2f final=%.2f "
                 "(n=%d wilson_lower=%.2f reliable=%s)",
-                strategy, (base_scores or {}).get(strategy, 0.5),
-                delta, scores[strategy],
-                wr.total, wr.wilson_lower, wr.is_reliable,
+                strategy,
+                (base_scores or {}).get(strategy, 0.5),
+                delta,
+                scores[strategy],
+                wr.total,
+                wr.wilson_lower,
+                wr.is_reliable,
             )
 
         # Select highest-scoring strategy
         selected = max(scores, key=lambda s: scores[s])
         logger.info(
-            "StrategyEvaluator: selected strategy=%s score=%.2f "
-            "(feedback strategies in map: %d)",
-            selected, scores[selected], len(win_rate_map),
+            "StrategyEvaluator: selected strategy=%s score=%.2f (feedback strategies in map: %d)",
+            selected,
+            scores[selected],
+            len(win_rate_map),
         )
         return selected, scores
 
@@ -241,7 +250,10 @@ class StrategyEvaluator:
 
         logger.info(
             "StrategyEvaluator: testing %s vs %s on %d cases for %s",
-            variant_a_id[:8], variant_b_id[:8], len(test_cases), error_class,
+            variant_a_id[:8],
+            variant_b_id[:8],
+            len(test_cases),
+            error_class,
         )
 
         # Run both variants on all cases concurrently
@@ -258,7 +270,9 @@ class StrategyEvaluator:
 
         logger.info(
             "StrategyEvaluator: winner=%s confidence=%.0f%% promoted=%s",
-            result.winner, result.confidence * 100, result.promoted,
+            result.winner,
+            result.confidence * 100,
+            result.promoted,
         )
         return result
 
@@ -270,11 +284,13 @@ class StrategyEvaluator:
     ) -> None:
         """Promote winner: DB status update + Neo4j SUPERSEDED_BY edge + metric."""
         from storage.models import StrategyVariant
+
         pg = self._get_pg()
 
         try:
             async with pg.session() as sess:
                 from sqlalchemy import update
+
                 now = datetime.now(UTC)
                 # Promote winner
                 await sess.execute(
@@ -301,15 +317,20 @@ class StrategyEvaluator:
             # Prometheus
             try:
                 from monitoring.metrics import ab_test_promotions
+
                 # Find error_class for metric label
                 async with pg.session() as sess2:
                     from sqlalchemy import select
 
                     from storage.models import StrategyVariant
-                    row = (await sess2.execute(
-                        select(StrategyVariant.error_class)
-                        .where(StrategyVariant.id == uuid.UUID(winner_id))
-                    )).scalar()
+
+                    row = (
+                        await sess2.execute(
+                            select(StrategyVariant.error_class).where(
+                                StrategyVariant.id == uuid.UUID(winner_id)
+                            )
+                        )
+                    ).scalar()
                     ec = row or "unknown"
                 ab_test_promotions.labels(error_class=ec).inc()
             except Exception:
@@ -370,12 +391,16 @@ class StrategyEvaluator:
                 return False
 
             llm = self._get_llm()
-            raw = await llm.complete(
-                prompt=f"{prompt}\n\nError: {case.get('message', '')[:300]}",
-                system="You are a code fixer. Fix the code and output JSON.",
-                temperature=0.10,
-                max_tokens=2000,
-            ) if llm else ""
+            raw = (
+                await llm.complete(
+                    prompt=f"{prompt}\n\nError: {case.get('message', '')[:300]}",
+                    system="You are a code fixer. Fix the code and output JSON.",
+                    temperature=0.10,
+                    max_tokens=2000,
+                )
+                if llm
+                else ""
+            )
 
             if not raw:
                 return False
@@ -390,13 +415,19 @@ class StrategyEvaluator:
             input_snippet = case.get("erroring_code", "")[:200]
             # Extract rough fixed_code by finding content after "fixed_code":
             import json as _json
+
             try:
-                maybe = _json.loads(raw[raw.find("{\"fixed_code"):]) if "{\"fixed_code" in raw else {}
+                maybe = (
+                    _json.loads(raw[raw.find('{"fixed_code') :]) if '{"fixed_code' in raw else {}
+                )
                 fixed = str(maybe.get("fixed_code", ""))
             except Exception:
                 fixed = raw
             # Accept if output differs from input by ≥10 chars
-            return len(set(fixed) - set(input_snippet)) >= 3 or abs(len(fixed) - len(input_snippet)) >= 10
+            return (
+                len(set(fixed) - set(input_snippet)) >= 3
+                or abs(len(fixed) - len(input_snippet)) >= 10
+            )
 
         except Exception as e:
             logger.debug("_score_case failed: %s", e)
@@ -407,6 +438,7 @@ class StrategyEvaluator:
             return self._fixer._llm
         try:
             from config.llm_router import get_llm_router
+
             return get_llm_router()
         except Exception:
             return None
@@ -423,9 +455,11 @@ class StrategyEvaluator:
         if stats_a.total < 3 or stats_b.total < 3:
             return WinnerResult(
                 winner="inconclusive",
-                winner_id=None, loser_id=None,
+                winner_id=None,
+                loser_id=None,
                 confidence=0.0,
-                stats_a=stats_a, stats_b=stats_b,
+                stats_a=stats_a,
+                stats_b=stats_b,
                 notes="Insufficient sample size",
             )
 
@@ -437,7 +471,8 @@ class StrategyEvaluator:
                 winner_id=stats_a.variant_id,
                 loser_id=stats_b.variant_id,
                 confidence=confidence,
-                stats_a=stats_a, stats_b=stats_b,
+                stats_a=stats_a,
+                stats_b=stats_b,
             )
         elif stats_b.wilson_lower > stats_a.wilson_upper:
             confidence = self._compute_confidence(stats_b, stats_a)
@@ -446,15 +481,18 @@ class StrategyEvaluator:
                 winner_id=stats_b.variant_id,
                 loser_id=stats_a.variant_id,
                 confidence=confidence,
-                stats_a=stats_a, stats_b=stats_b,
+                stats_a=stats_a,
+                stats_b=stats_b,
             )
         else:
             diff = abs(stats_a.acceptance_rate - stats_b.acceptance_rate)
             return WinnerResult(
                 winner="draw" if diff < 0.05 else "inconclusive",
-                winner_id=None, loser_id=None,
+                winner_id=None,
+                loser_id=None,
                 confidence=0.0,
-                stats_a=stats_a, stats_b=stats_b,
+                stats_a=stats_a,
+                stats_b=stats_b,
                 notes=f"Rates too close: A={stats_a.acceptance_rate:.0%} B={stats_b.acceptance_rate:.0%}",
             )
 
@@ -483,6 +521,7 @@ class StrategyEvaluator:
 
         try:
             from scipy.stats import fisher_exact
+
             table = [[a, b], [c, d]]
             # One-tailed: winner has greater success rate than loser
             _, p_value = fisher_exact(table, alternative="greater")
@@ -494,6 +533,7 @@ class StrategyEvaluator:
         # Fallback 1: chi-squared
         try:
             import math
+
             total = a + b + c + d
             if total == 0:
                 return 0.0
@@ -559,11 +599,20 @@ class StrategyEvaluator:
             from sqlalchemy import select
 
             from storage.models import StrategyVariant
+
             pg = self._get_pg()
             async with pg.session() as sess:
-                row = (await sess.execute(
-                    select(StrategyVariant).where(StrategyVariant.id == uuid.UUID(variant_id))
-                )).scalars().first()
+                row = (
+                    (
+                        await sess.execute(
+                            select(StrategyVariant).where(
+                                StrategyVariant.id == uuid.UUID(variant_id)
+                            )
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
                 if row:
                     return {
                         "id": str(row.id),
@@ -582,6 +631,7 @@ class StrategyEvaluator:
         """
         try:
             from sqlalchemy import text
+
             pg = self._get_pg()
             sql = text("""
                 SELECT
@@ -624,6 +674,7 @@ class StrategyEvaluator:
         """Persist A/B test result to ab_test_results table."""
         try:
             from storage.models import AbTestResult
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 row = AbTestResult(
@@ -645,7 +696,13 @@ class StrategyEvaluator:
 
     def _empty_stats(self, variant_id: str, error_class: str) -> EvalStats:
         return EvalStats(
-            variant_id=variant_id, variant_name="", error_class=error_class,
-            accepted=0, rejected=0, total=0,
-            acceptance_rate=0.0, wilson_lower=0.0, wilson_upper=1.0,
+            variant_id=variant_id,
+            variant_name="",
+            error_class=error_class,
+            accepted=0,
+            rejected=0,
+            total=0,
+            acceptance_rate=0.0,
+            wilson_lower=0.0,
+            wilson_upper=1.0,
         )

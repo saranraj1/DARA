@@ -1,4 +1,5 @@
 """DARA — Health check router."""
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
@@ -10,13 +11,15 @@ router = APIRouter()
 @router.get("/health", summary="Health check")
 async def health() -> JSONResponse:
     redis_ok = await get_redis().ping()
-    return JSONResponse({
-        "status": "ok",
-        "version": "0.1.0",
-        "services": {
-            "redis": "ok" if redis_ok else "unreachable",
-        },
-    })
+    return JSONResponse(
+        {
+            "status": "ok",
+            "version": "0.1.0",
+            "services": {
+                "redis": "ok" if redis_ok else "unreachable",
+            },
+        }
+    )
 
 
 @router.get("/health/ready", summary="Readiness probe")

@@ -4,6 +4,7 @@ DARA — Git Committer
 Creates a feature branch, commits patched files from temp dir using strict
 path containment and `--` argument separation, and pushes with explicit timeout.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -67,12 +68,20 @@ class GitCommitter:
 
         if not self._git_available():
             return CommitResult(
-                success=False, branch=None, commit_sha=None, pushed=False, error="git not available in PATH"
+                success=False,
+                branch=None,
+                commit_sha=None,
+                pushed=False,
+                error="git not available in PATH",
             )
 
         if not (self._repo / ".git").exists():
             return CommitResult(
-                success=False, branch=None, commit_sha=None, pushed=False, error=f"Not a git repo: {self._repo}"
+                success=False,
+                branch=None,
+                commit_sha=None,
+                pushed=False,
+                error=f"Not a git repo: {self._repo}",
             )
 
         current: str | None = None
@@ -95,7 +104,9 @@ class GitCommitter:
             if not diff_out.strip():
                 raise RuntimeError("No staged changes after patch copy — refusing empty commit")
 
-            commit_msg = self._build_commit_message(fix_id, error_class, fix_explanation, files_modified)
+            commit_msg = self._build_commit_message(
+                fix_id, error_class, fix_explanation, files_modified
+            )
             self._git("commit", "-m", commit_msg)
             sha = self._git("rev-parse", "HEAD").strip()
 
@@ -144,7 +155,7 @@ class GitCommitter:
         short_exp = explanation[:120] if explanation else "DARA auto-generated fix"
         files_str = ", ".join(Path(f).name for f in files[:3])
         if len(files) > 3:
-            files_str += f" (+{len(files)-3} more)"
+            files_str += f" (+{len(files) - 3} more)"
         return (
             f"fix({error_class.lower()}): {short_exp}\n\n"
             f"Files: {files_str}\n"

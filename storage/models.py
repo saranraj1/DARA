@@ -2,6 +2,7 @@
 DARA — SQLAlchemy ORM Models
 All tables used across the pipeline. Single source of truth for schema.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -28,16 +29,16 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
     """Base class for all ORM models."""
+
     pass
 
 
 class Error(Base):
     """Stores every ingested error event."""
+
     __tablename__ = "errors"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     error_class: Mapped[str] = mapped_column(String(100), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     file_path: Mapped[str | None] = mapped_column(Text)
@@ -53,9 +54,7 @@ class Error(Base):
         nullable=False,
         server_default="medium",
     )
-    status: Mapped[str] = mapped_column(
-        String(30), nullable=False, server_default="pending"
-    )
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="pending")
     source: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default="direct"
     )  # github_actions | opentelemetry | direct
@@ -96,11 +95,10 @@ class Error(Base):
 
 class Fix(Base):
     """Stores generated fixes and their validation outcomes."""
+
     __tablename__ = "fixes"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     error_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("errors.id", ondelete="CASCADE"),
@@ -122,9 +120,7 @@ class Fix(Base):
     coverage_delta: Mapped[float | None] = mapped_column(Float)
     pr_url: Mapped[str | None] = mapped_column(Text)
     pr_number: Mapped[int | None] = mapped_column(Integer)
-    outcome: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default="pending"
-    )
+    outcome: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
     # outcome: accepted | rejected | reverted | pending | auto_merged
     reviewer_notes: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str | None] = mapped_column(String(20))
@@ -153,19 +149,16 @@ class Fix(Base):
 
 class PipelineRun(Base):
     """Tracks the state of each full pipeline execution."""
+
     __tablename__ = "pipeline_runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     error_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("errors.id", ondelete="CASCADE"),
         nullable=False,
     )
-    status: Mapped[str] = mapped_column(
-        String(30), nullable=False, server_default="started"
-    )
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="started")
     current_stage: Mapped[str | None] = mapped_column(String(50))
     stages_completed: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     error_message: Mapped[str | None] = mapped_column(Text)
@@ -175,16 +168,22 @@ class PipelineRun(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Phase 3: tracks whether PatternMemory outcome has been consolidated into Neo4j
-    memory_consolidated: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
+    memory_consolidated: Mapped[bool] = mapped_column(
+        Boolean, server_default="false", nullable=False
+    )
     memory_consolidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    sandbox_iterations: Mapped[int] = mapped_column(Integer, server_default="0", default=0, nullable=False)
-    security_retries: Mapped[int] = mapped_column(Integer, server_default="0", default=0, nullable=False)
+    sandbox_iterations: Mapped[int] = mapped_column(
+        Integer, server_default="0", default=0, nullable=False
+    )
+    security_retries: Mapped[int] = mapped_column(
+        Integer, server_default="0", default=0, nullable=False
+    )
     escalation_trigger: Mapped[str | None] = mapped_column(String(50))
 
     __table_args__ = (
         CheckConstraint(
             "escalation_trigger IS NULL OR escalation_trigger IN ('confidence_gate', 'blast_radius', 'security_blocked', 'strategy_escalation', 'low_confidence', 'high_regression_risk', 'critical_blast_radius', 'sandbox_failure', 'review_rejected', 'patch_application_failure')",
-            name="chk_pipeline_runs_escalation_trigger"
+            name="chk_pipeline_runs_escalation_trigger",
         ),
         Index("idx_pipeline_runs_error_id", "error_id"),
         Index("idx_pipeline_runs_status", "status"),
@@ -194,11 +193,10 @@ class PipelineRun(Base):
 
 class PatternLibrary(Base):
     """Stores learned fix templates from successful fixes (the memory)."""
+
     __tablename__ = "pattern_library"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     error_class: Mapped[str] = mapped_column(String(100), nullable=False)
     error_signature: Mapped[str | None] = mapped_column(Text)  # regex or hash
     fix_template: Mapped[str] = mapped_column(Text, nullable=False)
@@ -220,11 +218,10 @@ class PatternLibrary(Base):
 
 class AuditLog(Base):
     """Immutable audit trail of all HITL decisions and admin actions."""
+
     __tablename__ = "audit_log"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     actor: Mapped[str | None] = mapped_column(String(200))
     resource_type: Mapped[str | None] = mapped_column(String(50))
@@ -254,11 +251,10 @@ class DistributedTrace(Base):
     Spans are grouped by trace_id into a full distributed trace.
     Links back to errors.trace_id when an error is associated.
     """
+
     __tablename__ = "distributed_traces"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     trace_id: Mapped[str] = mapped_column(String(64), nullable=False)
     span_id: Mapped[str] = mapped_column(String(32), nullable=False)
     parent_span_id: Mapped[str | None] = mapped_column(String(32))
@@ -293,11 +289,10 @@ class ServiceTopology(Base):
     Live call graph edge between two services.
     Updated on every trace ingestion. Used by Fault Propagation Mapper.
     """
+
     __tablename__ = "service_topology"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     source_service: Mapped[str] = mapped_column(String(200), nullable=False)
     target_service: Mapped[str] = mapped_column(String(200), nullable=False)
     call_count: Mapped[int] = mapped_column(BigInteger, server_default="0", nullable=False)
@@ -322,11 +317,10 @@ class ServiceRegistry(Base):
     Maps a service_name → GitHub repo. Used by CrossServiceContextBuilder
     to fetch code from all services implicated in a distributed bug.
     """
+
     __tablename__ = "service_registry"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     service_name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     repo_full_name: Mapped[str] = mapped_column(String(500), nullable=False)
     primary_language: Mapped[str | None] = mapped_column(String(50))
@@ -336,9 +330,7 @@ class ServiceRegistry(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    __table_args__ = (
-        Index("idx_service_registry_name", "service_name"),
-    )
+    __table_args__ = (Index("idx_service_registry_name", "service_name"),)
 
 
 class DeployEvent(Base):
@@ -346,15 +338,16 @@ class DeployEvent(Base):
     CI/CD deployment notification. Used by BlameAttributionEngine to correlate
     git commits with production deploys and pinpoint culprit changes.
     """
+
     __tablename__ = "deploy_events"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     service_name: Mapped[str] = mapped_column(String(200), nullable=False)
     commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     branch: Mapped[str | None] = mapped_column(String(300))
-    environment: Mapped[str] = mapped_column(String(50), server_default="production", nullable=False)
+    environment: Mapped[str] = mapped_column(
+        String(50), server_default="production", nullable=False
+    )
     deployed_by: Mapped[str | None] = mapped_column(String(200))
     version_tag: Mapped[str | None] = mapped_column(String(200))
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -379,15 +372,14 @@ class StrategyVariant(Base):
     Generated by StrategyGenerator (Groq LLM) when StrategyMonitor flags a
     class as failing. Lifecycle: draft → testing → active | retired.
     """
+
     __tablename__ = "strategy_variants"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     error_class: Mapped[str] = mapped_column(String(100), nullable=False)
     variant_name: Mapped[str] = mapped_column(String(200), nullable=False)
     prompt_template: Mapped[str] = mapped_column(Text, nullable=False)
-    hypothesis: Mapped[str | None] = mapped_column(Text)   # Why this should work better
+    hypothesis: Mapped[str | None] = mapped_column(Text)  # Why this should work better
     status: Mapped[str] = mapped_column(
         String(20), server_default="draft", nullable=False
     )  # draft | testing | active | retired | needs_refresh
@@ -420,11 +412,10 @@ class AbTestResult(Base):
     Records an A/B test comparison between two StrategyVariants.
     Used by StrategyEvaluator to auto-promote the better performing variant.
     """
+
     __tablename__ = "ab_test_results"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     variant_a_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("strategy_variants.id", ondelete="CASCADE"), nullable=False
     )
@@ -460,11 +451,10 @@ class AnomalyAlert(Base):
     Proactive anomaly detected from TimescaleDB time-bucket analysis.
     AnomalyDetector fires these BEFORE errors appear in the errors table.
     """
+
     __tablename__ = "anomaly_alerts"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     service_name: Mapped[str] = mapped_column(String(200), nullable=False)
     alert_type: Mapped[str] = mapped_column(
         String(50), nullable=False
@@ -496,11 +486,10 @@ class ExportRun(Base):
     Tracks each fine-tuning data export execution.
     One row per FineTuningExporter.export() call.
     """
+
     __tablename__ = "export_runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     triple_count: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     minio_path: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(
@@ -521,11 +510,10 @@ class ExportRun(Base):
 
 class RepoPolicy(Base):
     """Per-service/repository repair policy controlling Draft vs Ready/Auto-Merge PRs."""
+
     __tablename__ = "repo_policies"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     service_name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     repo_full_name: Mapped[str] = mapped_column(String(500), nullable=False)
     default_branch: Mapped[str] = mapped_column(String(100), server_default="main", nullable=False)

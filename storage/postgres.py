@@ -3,6 +3,7 @@ DARA — PostgreSQL Async Client
 Provides async connection pooling, session management, and CRUD helpers
 for all core tables using SQLAlchemy 2.0 async ORM.
 """
+
 from __future__ import annotations
 
 import logging
@@ -117,17 +118,13 @@ class PostgresClient:
 
     async def get_error(self, error_id: str) -> Error | None:
         async with self.session() as sess:
-            result = await sess.execute(
-                select(Error).where(Error.id == uuid.UUID(error_id))
-            )
+            result = await sess.execute(select(Error).where(Error.id == uuid.UUID(error_id)))
             return result.scalar_one_or_none()
 
     async def update_error_status(self, error_id: str, status: str) -> None:
         async with self.session() as sess:
             await sess.execute(
-                update(Error)
-                .where(Error.id == uuid.UUID(error_id))
-                .values(status=status)
+                update(Error).where(Error.id == uuid.UUID(error_id)).values(status=status)
             )
 
     async def resolve_error(self, error_id: str) -> None:
@@ -166,9 +163,7 @@ class PostgresClient:
 
     async def get_fix(self, fix_id: str) -> Fix | None:
         async with self.session() as sess:
-            result = await sess.execute(
-                select(Fix).where(Fix.id == uuid.UUID(fix_id))
-            )
+            result = await sess.execute(select(Fix).where(Fix.id == uuid.UUID(fix_id)))
             return result.scalar_one_or_none()
 
     async def update_fix_outcome(
@@ -189,9 +184,7 @@ class PostgresClient:
         if outcome in ("accepted", "auto_merged"):
             values["approved_at"] = datetime.now(UTC)
         async with self.session() as sess:
-            await sess.execute(
-                update(Fix).where(Fix.id == uuid.UUID(fix_id)).values(**values)
-            )
+            await sess.execute(update(Fix).where(Fix.id == uuid.UUID(fix_id)).values(**values))
 
     async def update_fix_validation(
         self,
@@ -226,9 +219,7 @@ class PostgresClient:
             await sess.flush()
             return str(run.id)
 
-    async def update_pipeline_stage(
-        self, run_id: str, stage: str, status: str = "running"
-    ) -> None:
+    async def update_pipeline_stage(self, run_id: str, stage: str, status: str = "running") -> None:
         async with self.session() as sess:
             result = await sess.execute(
                 select(PipelineRun).where(PipelineRun.id == uuid.UUID(run_id))
@@ -370,6 +361,7 @@ class PostgresClient:
 
     async def get_pipeline_stats(self) -> dict:
         from sqlalchemy import func
+
         async with self.session() as sess:
             total_errors = await sess.scalar(select(func.count(Error.id)))
             fixed_errors = await sess.scalar(
@@ -396,8 +388,6 @@ class PostgresClient:
                 "avg_confidence": round(float(avg_confidence or 0), 3),
             }
 
-
-
     async def log_audit_event(
         self,
         action: str,
@@ -413,10 +403,14 @@ class PostgresClient:
         try:
             async with self.session() as sess:
                 entry = AuditLog(
-                    action=action, actor=actor,
-                    resource_type=resource_type, resource_id=resource_id,
-                    before_state=before_state, after_state=after_state,
-                    ip_address=ip_address, extra_data=metadata,
+                    action=action,
+                    actor=actor,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    ip_address=ip_address,
+                    extra_data=metadata,
                 )
                 sess.add(entry)
                 await sess.flush()
@@ -428,6 +422,7 @@ class PostgresClient:
     async def cleanup_stale_errors(self, stale_after_minutes: int = 30) -> int:
         """Mark errors stuck in analyzing/fixing as failed after timeout."""
         from datetime import timedelta
+
         cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
         async with self.session() as sess:
             result = await sess.execute(
@@ -449,6 +444,7 @@ class PostgresClient:
         import uuid as _uuid
 
         from storage.models import DistributedTrace
+
         async with self.session() as sess:
             row = DistributedTrace(
                 id=_uuid.uuid4(),
@@ -473,6 +469,7 @@ class PostgresClient:
         import uuid as _uuid
 
         from storage.models import DistributedTrace
+
         if not spans:
             return []
         async with self.session() as sess:
@@ -502,14 +499,19 @@ class PostgresClient:
         from sqlalchemy import select
 
         from storage.models import DistributedTrace
+
         async with self.session() as sess:
             rows = (
-                await sess.execute(
-                    select(DistributedTrace)
-                    .where(DistributedTrace.trace_id == trace_id)
-                    .order_by(DistributedTrace.started_at.asc())
+                (
+                    await sess.execute(
+                        select(DistributedTrace)
+                        .where(DistributedTrace.trace_id == trace_id)
+                        .order_by(DistributedTrace.started_at.asc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [
                 {
                     "id": str(r.id),
@@ -534,6 +536,7 @@ class PostgresClient:
         from sqlalchemy import Integer, distinct, func, select
 
         from storage.models import DistributedTrace
+
         async with self.session() as sess:
             q = (
                 select(
@@ -541,9 +544,9 @@ class PostgresClient:
                     func.count(DistributedTrace.id).label("span_count"),
                     func.min(DistributedTrace.started_at).label("started_at"),
                     func.array_agg(distinct(DistributedTrace.service_name)).label("services"),
-                    func.sum(
-                        func.cast(DistributedTrace.status_code == "ERROR", Integer)
-                    ).label("error_span_count"),
+                    func.sum(func.cast(DistributedTrace.status_code == "ERROR", Integer)).label(
+                        "error_span_count"
+                    ),
                 )
                 .group_by(DistributedTrace.trace_id)
                 .order_by(func.min(DistributedTrace.started_at).desc())
@@ -585,22 +588,27 @@ class PostgresClient:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from storage.models import ServiceTopology
-        stmt = pg_insert(ServiceTopology).values(
-            id=_uuid.uuid4(),
-            source_service=source,
-            target_service=target,
-            call_count=call_count,
-            error_count=error_count,
-            avg_latency_ms=avg_latency_ms,
-            last_seen=datetime.now(UTC),
-        ).on_conflict_do_update(
-            constraint="uq_topology_edge",
-            set_={
-                "call_count": ServiceTopology.call_count + call_count,
-                "error_count": ServiceTopology.error_count + error_count,
-                "avg_latency_ms": avg_latency_ms,
-                "last_seen": datetime.now(UTC),
-            },
+
+        stmt = (
+            pg_insert(ServiceTopology)
+            .values(
+                id=_uuid.uuid4(),
+                source_service=source,
+                target_service=target,
+                call_count=call_count,
+                error_count=error_count,
+                avg_latency_ms=avg_latency_ms,
+                last_seen=datetime.now(UTC),
+            )
+            .on_conflict_do_update(
+                constraint="uq_topology_edge",
+                set_={
+                    "call_count": ServiceTopology.call_count + call_count,
+                    "error_count": ServiceTopology.error_count + error_count,
+                    "avg_latency_ms": avg_latency_ms,
+                    "last_seen": datetime.now(UTC),
+                },
+            )
         )
         async with self.session() as sess:
             await sess.execute(stmt)
@@ -610,14 +618,19 @@ class PostgresClient:
         from sqlalchemy import select
 
         from storage.models import ServiceTopology
+
         async with self.session() as sess:
             rows = (
-                await sess.execute(
-                    select(ServiceTopology)
-                    .order_by(ServiceTopology.call_count.desc())
-                    .limit(200)
+                (
+                    await sess.execute(
+                        select(ServiceTopology)
+                        .order_by(ServiceTopology.call_count.desc())
+                        .limit(200)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [
                 {
                     "source_service": r.source_service,
@@ -631,12 +644,12 @@ class PostgresClient:
                 for r in rows
             ]
 
-
     async def save_deploy_event(self, event: dict) -> str:
         """Save a CI/CD deploy event for blame attribution."""
         import uuid as _uuid
 
         from storage.models import DeployEvent
+
         async with self.session() as sess:
             row = DeployEvent(
                 id=_uuid.uuid4(),
@@ -652,13 +665,12 @@ class PostgresClient:
             await sess.flush()
             return str(row.id)
 
-    async def get_latest_deploy_before(
-        self, service_name: str, before: datetime
-    ) -> dict | None:
+    async def get_latest_deploy_before(self, service_name: str, before: datetime) -> dict | None:
         """Find the most recent deploy for a service before a given timestamp."""
         from sqlalchemy import select
 
         from storage.models import DeployEvent
+
         async with self.session() as sess:
             row = (
                 await sess.execute(
@@ -686,6 +698,7 @@ class PostgresClient:
         from sqlalchemy import select
 
         from storage.models import RepoPolicy
+
         async with self.session() as sess:
             row = (
                 await sess.execute(
@@ -713,10 +726,13 @@ class PostgresClient:
         from sqlalchemy import select
 
         from storage.models import RepoPolicy
+
         async with self.session() as sess:
             rows = (
-                await sess.execute(select(RepoPolicy).order_by(RepoPolicy.service_name.asc()))
-            ).scalars().all()
+                (await sess.execute(select(RepoPolicy).order_by(RepoPolicy.service_name.asc())))
+                .scalars()
+                .all()
+            )
             return [
                 {
                     "id": str(r.id),
@@ -739,6 +755,7 @@ class PostgresClient:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from storage.models import RepoPolicy
+
         stmt = (
             pg_insert(RepoPolicy)
             .values(
@@ -780,4 +797,3 @@ def get_postgres() -> PostgresClient:
     if _postgres_instance is None:
         _postgres_instance = PostgresClient(get_settings().postgres_url)
     return _postgres_instance
-

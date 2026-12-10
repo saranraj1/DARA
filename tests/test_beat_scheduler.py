@@ -7,15 +7,16 @@ Tests for workers/beat.py:
   - Queue assignments are correct
   - Task names match what's registered in Celery
 """
+
 from __future__ import annotations
 
 
 class TestBeatScheduleStructure:
-
     def _get_schedule(self):
         """Import beat module (registers side-effects) and return schedule dict."""
         import workers.beat  # noqa: F401 — registers beat_schedule as side effect
         from workers.main import celery_app
+
         return celery_app.conf.beat_schedule
 
     def test_all_phase1_2_tasks_registered(self):
@@ -48,6 +49,7 @@ class TestBeatScheduleStructure:
 
     def test_nightly_reindex_schedule(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["nightly-repo-reindex"]
         assert entry["task"] == "workers.tasks.index_repository"
@@ -58,6 +60,7 @@ class TestBeatScheduleStructure:
 
     def test_cleanup_stale_schedule(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["cleanup-stale-pipelines"]
         assert entry["task"] == "workers.tasks.cleanup_stale_pipelines"
@@ -66,6 +69,7 @@ class TestBeatScheduleStructure:
 
     def test_warm_stats_schedule(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["warm-stats-cache"]
         assert entry["task"] == "workers.tasks.warm_stats_cache"
@@ -73,6 +77,7 @@ class TestBeatScheduleStructure:
 
     def test_optimize_pattern_schedule(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["optimize-pattern-library"]
         assert entry["task"] == "workers.tasks.optimize_pattern_library"
@@ -86,6 +91,7 @@ class TestBeatScheduleStructure:
 
     def test_strategy_monitor_scan_hourly(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["strategy-monitor-scan"]
         assert entry["task"] == "workers.tasks.strategy_monitor_scan"
@@ -94,6 +100,7 @@ class TestBeatScheduleStructure:
 
     def test_strategy_evaluations_daily_3am(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["run-strategy-evaluations"]
         assert entry["task"] == "workers.tasks.run_strategy_evaluations"
@@ -111,6 +118,7 @@ class TestBeatScheduleStructure:
 
     def test_export_fine_tuning_weekly_sunday(self):
         from celery.schedules import crontab
+
         schedule = self._get_schedule()
         entry = schedule["export-fine-tuning-data"]
         assert entry["task"] == "workers.tasks.export_fine_tuning_data"
@@ -120,11 +128,13 @@ class TestBeatScheduleStructure:
     def test_timezone_utc(self):
         import workers.beat  # noqa: F401
         from workers.main import celery_app
+
         assert celery_app.conf.timezone == "UTC"
 
     def test_task_queues_defined(self):
         import workers.beat  # noqa: F401
         from workers.main import celery_app
+
         queues = celery_app.conf.task_queues
         assert "dara:analysis" in queues
         assert "dara:indexing" in queues

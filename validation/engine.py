@@ -6,6 +6,7 @@ Orchestrates all validation steps for a generated fix:
   2. Sandbox loop      — Fail-closed Docker-isolated pytest run (with optional Fail-to-Pass)
   3. Post-healing gate — Re-runs StaticAnalyzer on any sandbox-refined final_fix
 """
+
 from __future__ import annotations
 
 import logging
@@ -79,7 +80,9 @@ class ValidationEngine:
         self._debugger = debugger
         self._fixer = fixer
 
-    async def _run_static_for_fix(self, fix: Fix, report: ValidationReport) -> None:
+    async def _run_static_for_fix(
+        self, fix: Fix, report: ValidationReport, language: str = "python"
+    ) -> None:
         """Aggregate static analysis across all patches in `fix`."""
         from config.settings import get_settings
 
@@ -98,7 +101,11 @@ class ValidationEngine:
             patched_content = self._extract_patched_content(patch.unified_diff)
             if not patched_content:
                 continue
-            sa = await self._static.analyze(patch.file_path, patched_content)
+            sa = await (
+                self._static.analyze(patch.file_path, patched_content)
+                if language == "python"
+                else self._static.analyze(patch.file_path, patched_content, language=language)
+            )
             sa_results.append(sa)
             all_findings.extend(sa.findings)
             total_errors += sa.error_count
@@ -131,6 +138,8 @@ class ValidationEngine:
         bundle=None,
         error: dict | None = None,
         repro_test_code: str | None = None,
+        language: str = "python",
+        test_command: str | None = None,
     ) -> ValidationReport:
         t0 = time.perf_counter()
         report = ValidationReport(fix_id=fix_id, passed=True)
@@ -140,8 +149,8 @@ class ValidationEngine:
             logger.info("ValidationEngine: no patches, skipping validation")
             return report
 
-        # Step 1: Static analysis on initial patches
-        await self._run_static_for_fix(fix, report)
+        # Step 1: Static analysis on initial patches (Python Ruff/Bandit or regex security scan)
+        await self._run_static_for_fix(fix, report, language=language)
 
         # Step 2: Sandbox loop
         sandbox_result: SandboxResult = await self._sandbox.run(
@@ -151,6 +160,8 @@ class ValidationEngine:
             bundle=bundle,
             error=error,
             repro_test_code=repro_test_code,
+            language=language,
+            test_command=test_command,
         )
 
         report.sandbox_passed = sandbox_result.passed
@@ -163,7 +174,7 @@ class ValidationEngine:
         if sandbox_result.final_fix is not None and sandbox_result.final_fix is not fix:
             report.final_fix = sandbox_result.final_fix
             report.blocking_issues.clear()
-            await self._run_static_for_fix(sandbox_result.final_fix, report)
+            await self._run_static_for_fix(sandbox_result.final_fix, report, language=language)
         elif sandbox_result.final_fix is not None:
             report.final_fix = sandbox_result.final_fix
 

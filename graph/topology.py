@@ -17,6 +17,7 @@ Usage:
     await builder.update_from_trace(spans)
     deps = await builder.get_upstream_services("payment-service")
 """
+
 from __future__ import annotations
 
 import logging
@@ -41,9 +42,7 @@ class TopologyEdge:
     call_count: int = 0
     error_count: int = 0
     avg_latency_ms: float | None = None
-    last_seen: str = field(
-        default_factory=lambda: datetime.now(UTC).isoformat()
-    )
+    last_seen: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
 class ServiceTopologyBuilder:
@@ -59,6 +58,7 @@ class ServiceTopologyBuilder:
         if self._neo4j:
             return self._neo4j
         from storage.neo4j_client import get_neo4j
+
         return get_neo4j()
 
     # ── Public API ─────────────────────────────────────────────
@@ -83,7 +83,8 @@ class ServiceTopologyBuilder:
 
         logger.debug(
             "ServiceTopologyBuilder: updated %d edges from %d spans",
-            len(edges), len(spans),
+            len(edges),
+            len(spans),
         )
         return edges
 
@@ -107,9 +108,7 @@ class ServiceTopologyBuilder:
     ) -> None:
         """Register a known service in Neo4j (upsert). Also saves to Postgres ServiceRegistry."""
         neo4j = self._get_neo4j()
-        await neo4j.upsert_service_node(
-            name=name, repo_full_name=repo_full_name, language=language
-        )
+        await neo4j.upsert_service_node(name=name, repo_full_name=repo_full_name, language=language)
 
     # ── Private helpers ────────────────────────────────────────
 
@@ -144,12 +143,15 @@ class ServiceTopologyBuilder:
         for (src, tgt), stats in edge_stats.items():
             latencies = stats["latencies"]
             avg_lat = sum(latencies) / len(latencies) if latencies else None
-            edges.append(TopologyEdge(
-                source=src, target=tgt,
-                call_count=stats["call_count"],
-                error_count=stats["error_count"],
-                avg_latency_ms=avg_lat,
-            ))
+            edges.append(
+                TopologyEdge(
+                    source=src,
+                    target=tgt,
+                    call_count=stats["call_count"],
+                    error_count=stats["error_count"],
+                    avg_latency_ms=avg_lat,
+                )
+            )
         return edges
 
     async def _upsert_services(self, neo4j, service_names: list[str]) -> None:

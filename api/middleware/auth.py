@@ -9,6 +9,7 @@ Bypass paths (always public):
   /api/v1/auth/*  (login, refresh, logout)
   /api/v1/webhooks/*, /api/v1/slack/*, /webhooks/github/pr-feedback (HMAC-signed)
 """
+
 from __future__ import annotations
 
 import hmac

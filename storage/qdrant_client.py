@@ -4,6 +4,7 @@ Manages two collections:
   - code_embeddings: AST-chunked code snippets with metadata
   - error_embeddings: Historical error signatures for similar-bug lookup
 """
+
 from __future__ import annotations
 
 import logging
@@ -23,7 +24,7 @@ from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
-VECTOR_DIM = 768          # all-mpnet-base-v2 output dimension
+VECTOR_DIM = 768  # all-mpnet-base-v2 output dimension
 CODE_COLLECTION = "code_embeddings"
 ERROR_COLLECTION = "error_embeddings"
 
@@ -91,13 +92,9 @@ class QdrantStore:
         """
         must_conditions = []
         if service:
-            must_conditions.append(
-                FieldCondition(key="service", match=MatchValue(value=service))
-            )
+            must_conditions.append(FieldCondition(key="service", match=MatchValue(value=service)))
         if language:
-            must_conditions.append(
-                FieldCondition(key="language", match=MatchValue(value=language))
-            )
+            must_conditions.append(FieldCondition(key="language", match=MatchValue(value=language)))
 
         results = await self._client.query_points(
             collection_name=CODE_COLLECTION,
@@ -119,12 +116,11 @@ class QdrantStore:
     async def delete_service_chunks(self, service: str) -> None:
         """Remove all code chunks belonging to a service (called on repo rebuild)."""
         from qdrant_client.models import FilterSelector
+
         await self._client.delete(
             collection_name=CODE_COLLECTION,
             points_selector=FilterSelector(
-                filter=Filter(
-                    must=[FieldCondition(key="service", match=MatchValue(value=service))]
-                )
+                filter=Filter(must=[FieldCondition(key="service", match=MatchValue(value=service))])
             ),
         )
 
@@ -155,9 +151,7 @@ class QdrantStore:
         Find historically similar errors that were successfully resolved.
         Only returns errors with outcome='accepted'.
         """
-        must_conditions = [
-            FieldCondition(key="outcome", match=MatchValue(value="accepted"))
-        ]
+        must_conditions = [FieldCondition(key="outcome", match=MatchValue(value="accepted"))]
         if error_class:
             must_conditions.append(
                 FieldCondition(key="error_class", match=MatchValue(value=error_class))

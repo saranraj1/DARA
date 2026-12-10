@@ -1,9 +1,11 @@
 """DARA — Agent pipeline Pydantic schemas."""
+
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 if TYPE_CHECKING:
     pass
@@ -80,3 +82,26 @@ class ReviewResult(BaseModel):
     issues: list[str] = Field(default_factory=list)
     # Attached by ReviewerAgent for orchestrator retry logic (optional)
     security_audit: Any | None = Field(default=None, exclude=True)
+
+    @field_validator("issues", mode="before")
+    @classmethod
+    def _coerce_issues(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        items = [v] if isinstance(v, (str, dict)) else list(v)
+        out: list[str] = []
+        for item in items:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, dict):
+                kind = item.get("type") or item.get("category") or item.get("severity")
+                desc = item.get("description") or item.get("message") or item.get("detail")
+                if kind and desc:
+                    out.append(f"[{kind}] {desc}")
+                elif desc:
+                    out.append(str(desc))
+                else:
+                    out.append(json.dumps(item, default=str))
+            else:
+                out.append(str(item))
+        return out

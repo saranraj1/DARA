@@ -7,6 +7,7 @@ Usage:
     python scripts/validate_env.py          # interactive
     python scripts/validate_env.py --ci     # non-zero exit on failure (CI mode)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -15,46 +16,54 @@ import os
 import sys
 
 # Force UTF-8 output on Windows to avoid cp1252 UnicodeEncodeError
-if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 sys.path.insert(0, ".")
 
-RESET  = "\033[0m"
-GREEN  = "\033[92m"
-RED    = "\033[91m"
+RESET = "\033[0m"
+GREEN = "\033[92m"
+RED = "\033[91m"
 YELLOW = "\033[93m"
-BOLD   = "\033[1m"
+BOLD = "\033[1m"
 
-def _ok(msg):  print(f"  \033[92m✓\033[0m  {msg}")
-def _err(msg): print(f"  \033[91m✗\033[0m  {msg}")
-def _warn(msg):print(f"  \033[93m⚠\033[0m  {msg}")
+
+def _ok(msg):
+    print(f"  \033[92m✓\033[0m  {msg}")
+
+
+def _err(msg):
+    print(f"  \033[91m✗\033[0m  {msg}")
+
+
+def _warn(msg):
+    print(f"  \033[93m⚠\033[0m  {msg}")
 
 
 REQUIRED = [
-    ("GROQ_API_KEY",           "Groq API key — console.groq.com (primary LLM)",     True),
-    ("GITHUB_APP_ID",          "GitHub App ID — github.com/settings/apps",           True),
-    ("GITHUB_WEBHOOK_SECRET",  "GitHub webhook HMAC secret",                          True),
-    ("GITHUB_INSTALLATION_ID", "GitHub App installation ID",                          True),
-    ("SLACK_BOT_TOKEN",        "Slack bot token (xoxb-…) — api.slack.com",           True),
-    ("SLACK_SIGNING_SECRET",   "Slack signing secret — api.slack.com",               True),
+    ("GROQ_API_KEY", "Groq API key — console.groq.com (primary LLM)", True),
+    ("GITHUB_APP_ID", "GitHub App ID — github.com/settings/apps", True),
+    ("GITHUB_WEBHOOK_SECRET", "GitHub webhook HMAC secret", True),
+    ("GITHUB_INSTALLATION_ID", "GitHub App installation ID", True),
+    ("SLACK_BOT_TOKEN", "Slack bot token (xoxb-…) — api.slack.com", True),
+    ("SLACK_SIGNING_SECRET", "Slack signing secret — api.slack.com", True),
 ]
 
 OPTIONAL = [
-    ("GOOGLE_API_KEY",         "Google Gemini API key (fallback LLM)"),
-    ("HUGGINGFACE_API_TOKEN",  "HuggingFace token (embeddings fallback)"),
-    ("NGROK_AUTHTOKEN",        "ngrok auth token (dev tunnel)"),
-    ("NGROK_DOMAIN",           "ngrok static domain"),
-    ("JIRA_API_TOKEN",         "JIRA integration (optional)"),
-    ("PAGERDUTY_API_KEY",      "PagerDuty integration (optional)"),
+    ("GOOGLE_API_KEY", "Google Gemini API key (fallback LLM)"),
+    ("HUGGINGFACE_API_TOKEN", "HuggingFace token (embeddings fallback)"),
+    ("NGROK_AUTHTOKEN", "ngrok auth token (dev tunnel)"),
+    ("NGROK_DOMAIN", "ngrok static domain"),
+    ("JIRA_API_TOKEN", "JIRA integration (optional)"),
+    ("PAGERDUTY_API_KEY", "PagerDuty integration (optional)"),
 ]
 
 DATABASE_DEFAULTS = [
-    ("POSTGRES_URL",        "postgresql+asyncpg://dara:dara_dev@localhost:5432/dara"),
-    ("REDIS_URL",           "redis://:dara_dev@localhost:6379/0"),
-    ("QDRANT_URL",          "http://localhost:6333"),
-    ("NEO4J_URI",           "bolt://localhost:7687"),
-    ("ELASTICSEARCH_URL",   "http://localhost:9200"),
+    ("POSTGRES_URL", "postgresql+asyncpg://dara:dara_dev@localhost:5432/dara"),
+    ("REDIS_URL", "redis://:dara_dev@localhost:6379/0"),
+    ("QDRANT_URL", "http://localhost:6333"),
+    ("NEO4J_URI", "bolt://localhost:7687"),
+    ("ELASTICSEARCH_URL", "http://localhost:9200"),
 ]
 
 
@@ -65,6 +74,7 @@ def check_env(ci_mode: bool) -> int:
     if os.path.exists(env_file):
         try:
             from dotenv import load_dotenv
+
             load_dotenv(env_file)
             print(f"  Loaded {env_file}\n")
         except ImportError:
@@ -108,8 +118,8 @@ def check_env(ci_mode: bool) -> int:
 
     # LLM mode check
     print(f"\n{BOLD}── LLM configuration ───────────────────────────────────────────{RESET}")
-    llm_mode  = os.environ.get("LLM_MODE", "groq").strip()
-    groq_key  = os.environ.get("GROQ_API_KEY", "").strip()
+    llm_mode = os.environ.get("LLM_MODE", "groq").strip()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     if llm_mode == "groq" and not groq_key:
         _err("LLM_MODE=groq but GROQ_API_KEY is not set")
         errors += 1
@@ -120,9 +130,13 @@ def check_env(ci_mode: bool) -> int:
 
     print()
     if errors == 0:
-        print(f"  {GREEN}{BOLD}✓ All required environment variables are set. DARA is ready to start.{RESET}")
+        print(
+            f"  {GREEN}{BOLD}✓ All required environment variables are set. DARA is ready to start.{RESET}"
+        )
     else:
-        print(f"  {RED}{BOLD}✗ {errors} required variable(s) missing. See .env.example for setup guide.{RESET}")
+        print(
+            f"  {RED}{BOLD}✗ {errors} required variable(s) missing. See .env.example for setup guide.{RESET}"
+        )
         print(f"  {YELLOW}  Hint: cp .env.example .env && nano .env{RESET}")
 
     return 0 if errors == 0 else 1

@@ -24,6 +24,7 @@ Metrics catalogue:
     dara_active_pipelines               — currently running pipelines
     dara_pattern_library_size           — total active patterns in pattern_library
 """
+
 from __future__ import annotations
 
 from prometheus_client import Counter, Gauge, Histogram
@@ -113,45 +114,45 @@ pattern_library_size = Gauge(
 
 # -- Rate Limiting (Week 10-11) -------
 rate_limit_hits = Counter(
-    'dara_rate_limit_hits_total',
-    'Number of requests rejected by rate limiter',
-    ['key_type'],
+    "dara_rate_limit_hits_total",
+    "Number of requests rejected by rate limiter",
+    ["key_type"],
 )
 
 # -- Phase 3: Reflexive Memory Metrics (Week 15-20) ----------
 strategy_failures = Counter(
-    'dara_strategy_failures_total',
-    'Error class fixed by a strategy that keeps failing',
-    ['error_class', 'strategy'],
+    "dara_strategy_failures_total",
+    "Error class fixed by a strategy that keeps failing",
+    ["error_class", "strategy"],
 )
 
 ab_test_promotions = Counter(
-    'dara_ab_test_promotions_total',
-    'Number of A/B test winners promoted to active',
-    ['error_class'],
+    "dara_ab_test_promotions_total",
+    "Number of A/B test winners promoted to active",
+    ["error_class"],
 )
 
 memory_graph_nodes = Gauge(
-    'dara_memory_graph_nodes',
-    'Count of nodes in the Neo4j institutional memory graph',
-    ['node_type'],
+    "dara_memory_graph_nodes",
+    "Count of nodes in the Neo4j institutional memory graph",
+    ["node_type"],
 )
 
 anomaly_score = Gauge(
-    'dara_anomaly_score',
-    'Current Z-score anomaly level per service and metric',
-    ['service', 'metric'],
+    "dara_anomaly_score",
+    "Current Z-score anomaly level per service and metric",
+    ["service", "metric"],
 )
 
 anomalies_detected = Counter(
-    'dara_anomalies_detected_total',
-    'Proactive anomalies detected by AnomalyDetector',
-    ['service', 'alert_type'],
+    "dara_anomalies_detected_total",
+    "Proactive anomalies detected by AnomalyDetector",
+    ["service", "alert_type"],
 )
 
 fine_tuning_triples = Counter(
-    'dara_fine_tuning_triples_total',
-    'Training triples exported to MinIO',
+    "dara_fine_tuning_triples_total",
+    "Training triples exported to MinIO",
 )
 
 # ── LLM Cost Tracking (Item 15) ───────────────────────────────────────────────
@@ -177,7 +178,7 @@ fine_tuning_triples = Counter(
 llm_tokens_total = Counter(
     "dara_llm_tokens_total",
     "Total LLM tokens processed, labelled by provider and token type (prompt/completion)",
-    ["provider", "token_type"],   # token_type: prompt | completion
+    ["provider", "token_type"],  # token_type: prompt | completion
 )
 
 llm_cost_usd_total = Counter(
@@ -197,10 +198,10 @@ llm_token_batch_size = Histogram(
 # Used by llm_router.py to compute estimated cost before emitting metrics.
 LLM_PRICING_USD_PER_1M = {
     # (input_price, output_price)
-    "groq":          (0.05,  0.08),
-    "gemini_flash":  (0.075, 0.30),
-    "gemini_pro":    (3.50, 10.50),
-    "ollama":        (0.00,  0.00),   # local, no cost
+    "groq": (0.05, 0.08),
+    "gemini_flash": (0.075, 0.30),
+    "gemini_pro": (3.50, 10.50),
+    "ollama": (0.00, 0.00),  # local, no cost
 }
 
 
@@ -215,8 +216,4 @@ def estimate_llm_cost_usd(
     Returns 0.0 if provider is unknown.
     """
     input_price, output_price = LLM_PRICING_USD_PER_1M.get(provider, (0.0, 0.0))
-    return (
-        prompt_tokens / 1_000_000 * input_price
-        + completion_tokens / 1_000_000 * output_price
-    )
-
+    return prompt_tokens / 1_000_000 * input_price + completion_tokens / 1_000_000 * output_price

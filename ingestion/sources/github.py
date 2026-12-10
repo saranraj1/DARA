@@ -3,6 +3,7 @@ DARA — GitHub Actions/App Source Parser
 Parses GitHub webhook payloads (workflow_run failures, push, pull_request)
 into normalized error format for the ingestion pipeline.
 """
+
 from __future__ import annotations
 
 import logging
@@ -96,9 +97,7 @@ class GitHubSourceParser:
         # Patterns to detect common CI failure types from commit messages/names
         conclusion_text = f"{run.get('name', '')} {run.get('conclusion', '')}"
 
-        python_trace = re.search(
-            r"(Traceback.*?(?:Error|Exception)[^\n]*)", conclusion_text, re.S
-        )
+        python_trace = re.search(r"(Traceback.*?(?:Error|Exception)[^\n]*)", conclusion_text, re.S)
         if python_trace:
             result["stack_trace"] = python_trace.group(1)
 

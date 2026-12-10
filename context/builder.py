@@ -30,7 +30,7 @@ class ContextBundle:
     total_tokens: int = 0
     trace_id: str | None = None
     # Blast radius report injected by Orchestrator after fix generation
-    blast_radius: Any | None = None   # BlastRadiusReport | None
+    blast_radius: Any | None = None  # BlastRadiusReport | None
 
     def summary(self) -> str:
         br = ""
@@ -59,8 +59,13 @@ class ContextBuilder:
         msg = error.get("message", "")
         budget = self._settings.max_context_tokens
         used = 0
-        b = ContextBundle(error_id=eid, erroring_file=fp, erroring_function=None,
-                          erroring_code=None, trace_id=error.get("trace_id"))
+        b = ContextBundle(
+            error_id=eid,
+            erroring_file=fp,
+            erroring_function=None,
+            erroring_code=None,
+            trace_id=error.get("trace_id"),
+        )
         if fp and Path(fp).exists():
             chunks = self._chunker.chunk_file(fp, service=svc)
             ec_chunk = self._find_chunk(chunks, ln)
@@ -72,16 +77,19 @@ class ContextBuilder:
         code_budget = min(budget - used, 3000)
         if self._settings.enable_semantic_retrieval and code_budget > 200:
             related = await self._retriever.retrieve_relevant_code(
-                query=query, error_file=fp, service=svc, token_budget=code_budget, limit=8)
+                query=query, error_file=fp, service=svc, token_budget=code_budget, limit=8
+            )
             b.related_functions = related
             used += sum(count_tokens(c.get("content", "")) for c in related)
         bug_budget = min(budget - used, 1500)
         if self._settings.enable_semantic_retrieval and bug_budget > 200:
             b.similar_past_bugs = await self._retriever.retrieve_similar_errors(
-                error_summary=query, error_class=ec, limit=5)
+                error_summary=query, error_class=ec, limit=5
+            )
         if (budget - used) > 100:
             b.recent_commits = self._git.get_recent_commits(
-                file_path=fp, days=self._settings.git_commit_history_days, max_commits=5)
+                file_path=fp, days=self._settings.git_commit_history_days, max_commits=5
+            )
         if fp and ln:
             b.blame_info = self._git.get_blame_info(fp, ln)
         b.total_tokens = used

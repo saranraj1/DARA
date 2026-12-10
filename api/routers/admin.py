@@ -13,6 +13,7 @@ Endpoints:
   GET  /api/v1/admin/pipeline/{error_id}       — full pipeline state for one error
   GET  /api/v1/admin/audit                     — last N audit events
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -86,9 +87,11 @@ def _get_org_id(request: Request) -> str:
 
 # ── Helpers ────────────────────────────────────────────────────
 
+
 async def _cached_stats(redis, postgres) -> dict:
     """Try Redis cache first, fall back to DB query."""
     import json
+
     try:
         raw = await redis.client.get("dara:stats:cache")
         if raw:
@@ -99,6 +102,7 @@ async def _cached_stats(redis, postgres) -> dict:
 
 
 # ── Endpoints ──────────────────────────────────────────────────
+
 
 @router.get("/stats", summary="Pipeline KPI stats", dependencies=[Depends(_require_admin)])
 async def admin_stats() -> dict:
@@ -111,6 +115,7 @@ async def admin_stats() -> dict:
     from sqlalchemy import func, select
 
     from storage.models import PatternLibrary
+
     async with postgres.session() as sess:
         pattern_count = await sess.scalar(
             select(func.count(PatternLibrary.id)).where(PatternLibrary.is_active.is_(True))
@@ -153,6 +158,7 @@ async def admin_errors(
             total_q = total_q.where(Error.severity == severity)
 
         from sqlalchemy import func
+
         total = await sess.scalar(select(func.count()).select_from(total_q.subquery()))
         rows = (await sess.execute(q.offset(offset).limit(page_size))).scalars().all()
 
@@ -162,9 +168,12 @@ async def admin_errors(
         "page_size": page_size,
         "items": [
             {
-                "id": str(r.id), "error_class": r.error_class,
-                "message": r.message[:200], "service": r.service,
-                "severity": r.severity, "status": r.status,
+                "id": str(r.id),
+                "error_class": r.error_class,
+                "message": r.message[:200],
+                "service": r.service,
+                "severity": r.severity,
+                "status": r.status,
                 "created_at": r.created_at.isoformat(),
                 "signature": r.signature,
                 # XAI fields
@@ -181,7 +190,9 @@ async def admin_errors(
     }
 
 
-@router.get("/errors/{error_id}", summary="Full error detail", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/errors/{error_id}", summary="Full error detail", dependencies=[Depends(_require_admin)]
+)
 async def admin_error_detail(error_id: str) -> dict:
     """Returns the complete error record including stack trace and all metadata."""
     from sqlalchemy import func, select
@@ -196,27 +207,45 @@ async def admin_error_detail(error_id: str) -> dict:
             raise HTTPException(status_code=404, detail="Error not found")
         # Count linked fixes
         fix_count = await sess.scalar(select(func.count(Fix.id)).where(Fix.error_id == e.id))
-        fixes = (await sess.execute(
-            select(Fix).where(Fix.error_id == e.id).order_by(Fix.created_at.desc()).limit(5)
-        )).scalars().all()
+        fixes = (
+            (
+                await sess.execute(
+                    select(Fix).where(Fix.error_id == e.id).order_by(Fix.created_at.desc()).limit(5)
+                )
+            )
+            .scalars()
+            .all()
+        )
     return {
-        "id": str(e.id), "error_class": e.error_class, "message": e.message,
-        "service": e.service, "severity": e.severity, "status": e.status,
-        "signature": e.signature, "environment": e.environment, "source": e.source,
-        "file_path": e.file_path, "line_number": e.line_number,
+        "id": str(e.id),
+        "error_class": e.error_class,
+        "message": e.message,
+        "service": e.service,
+        "severity": e.severity,
+        "status": e.status,
+        "signature": e.signature,
+        "environment": e.environment,
+        "source": e.source,
+        "file_path": e.file_path,
+        "line_number": e.line_number,
         "stack_trace": e.stack_trace or "",
-        "commit_sha": e.commit_sha, "branch": e.branch, "deploy_id": e.deploy_id,
+        "commit_sha": e.commit_sha,
+        "branch": e.branch,
+        "deploy_id": e.deploy_id,
         "created_at": e.created_at.isoformat(),
         "fix_count": fix_count or 0,
         "fixes": [
             {
-                "id": str(f.id), "strategy": f.strategy, "confidence": f.confidence,
-                "outcome": f.outcome, "pr_url": f.pr_url,
+                "id": str(f.id),
+                "strategy": f.strategy,
+                "confidence": f.confidence,
+                "outcome": f.outcome,
+                "pr_url": f.pr_url,
                 "created_at": f.created_at.isoformat(),
-            } for f in fixes
+            }
+            for f in fixes
         ],
     }
-
 
 
 @router.get("/fixes", summary="List fixes (paginated)", dependencies=[Depends(_require_admin)])
@@ -253,11 +282,14 @@ async def admin_fixes(
         "page_size": page_size,
         "items": [
             {
-                "id": str(r.id), "error_id": str(r.error_id),
+                "id": str(r.id),
+                "error_id": str(r.error_id),
                 "error_class": err_class or "unknown_class",
                 "service": service or "",
-                "strategy": r.strategy, "confidence": r.confidence,
-                "outcome": r.outcome, "pr_url": r.pr_url,
+                "strategy": r.strategy,
+                "confidence": r.confidence,
+                "outcome": r.outcome,
+                "pr_url": r.pr_url,
                 "files_changed": r.files_changed,
                 "created_at": r.created_at.isoformat(),
                 # XAI fields
@@ -274,7 +306,9 @@ async def admin_fixes(
     }
 
 
-@router.get("/fixes/{fix_id}", summary="Full fix detail with XAI", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/fixes/{fix_id}", summary="Full fix detail with XAI", dependencies=[Depends(_require_admin)]
+)
 async def admin_fix_detail(fix_id: str) -> dict:
     """Returns the complete fix record including patch content and validation results."""
     from sqlalchemy import select
@@ -290,23 +324,44 @@ async def admin_fix_detail(fix_id: str) -> dict:
         # Linked error
         error = await sess.get(Error, f.error_id)
         # Audit entries for this fix
-        audit_rows = (await sess.execute(
-            select(AuditLog)
-            .where(AuditLog.resource_id == fix_id)
-            .order_by(AuditLog.created_at.desc()).limit(10)
-        )).scalars().all()
+        audit_rows = (
+            (
+                await sess.execute(
+                    select(AuditLog)
+                    .where(AuditLog.resource_id == fix_id)
+                    .order_by(AuditLog.created_at.desc())
+                    .limit(10)
+                )
+            )
+            .scalars()
+            .all()
+        )
     # Build confidence breakdown heuristic
     conf = f.confidence or 0
     strategy_weights = {
-        "llm_single_file": {"context_match": round(conf * 0.4, 2), "pattern_match": round(conf * 0.35, 2), "syntax_valid": round(conf * 0.25, 2)},
-        "llm_multi_file": {"context_match": round(conf * 0.35, 2), "cross_file_consistency": round(conf * 0.4, 2), "test_pass": round(conf * 0.25, 2)},
-        "pattern_match": {"pattern_hit": round(conf * 0.6, 2), "similarity_score": round(conf * 0.4, 2)},
+        "llm_single_file": {
+            "context_match": round(conf * 0.4, 2),
+            "pattern_match": round(conf * 0.35, 2),
+            "syntax_valid": round(conf * 0.25, 2),
+        },
+        "llm_multi_file": {
+            "context_match": round(conf * 0.35, 2),
+            "cross_file_consistency": round(conf * 0.4, 2),
+            "test_pass": round(conf * 0.25, 2),
+        },
+        "pattern_match": {
+            "pattern_hit": round(conf * 0.6, 2),
+            "similarity_score": round(conf * 0.4, 2),
+        },
     }
     breakdown = strategy_weights.get(f.strategy or "", {"overall": round(conf, 2)})
     return {
-        "id": str(f.id), "error_id": str(f.error_id),
-        "strategy": f.strategy, "confidence": f.confidence,
-        "outcome": f.outcome, "pr_url": f.pr_url,
+        "id": str(f.id),
+        "error_id": str(f.error_id),
+        "strategy": f.strategy,
+        "confidence": f.confidence,
+        "outcome": f.outcome,
+        "pr_url": f.pr_url,
         "files_changed": f.files_changed or [],
         "lines_changed": f.lines_changed,
         "validation_pass": f.validation_pass,
@@ -325,13 +380,17 @@ async def admin_fix_detail(fix_id: str) -> dict:
             "class": error.error_class if error else "",
             "service": error.service if error else "",
             "message": error.message[:200] if error else "",
-        } if error else {},
+        }
+        if error
+        else {},
         "decision_trail": [
             {
-                "action": a.action, "actor": a.actor,
+                "action": a.action,
+                "actor": a.actor,
                 "comment": (a.extra_data or {}).get("comment", ""),
                 "at": a.created_at.isoformat(),
-            } for a in audit_rows
+            }
+            for a in audit_rows
         ],
     }
 
@@ -364,7 +423,6 @@ def _strategy_rationale(strategy: str | None, confidence: float | None) -> str:
     return rationales.get(strategy or "", f"Strategy '{strategy}' applied with {conf}% confidence.")
 
 
-
 @router.get("/patterns", summary="List active patterns", dependencies=[Depends(_require_admin)])
 async def admin_patterns() -> dict:
     """Lists all active pattern library entries sorted by success rate."""
@@ -375,20 +433,26 @@ async def admin_patterns() -> dict:
     postgres = get_postgres()
     async with postgres.session() as sess:
         rows = (
-            await sess.execute(
-                select(PatternLibrary)
-                .where(PatternLibrary.is_active.is_(True))
-                .order_by(PatternLibrary.success_rate.desc())
-                .limit(100)
+            (
+                await sess.execute(
+                    select(PatternLibrary)
+                    .where(PatternLibrary.is_active.is_(True))
+                    .order_by(PatternLibrary.success_rate.desc())
+                    .limit(100)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
     return {
         "count": len(rows),
         "items": [
             {
-                "id": str(r.id), "error_class": r.error_class,
-                "language": r.language, "success_rate": r.success_rate,
+                "id": str(r.id),
+                "error_class": r.error_class,
+                "language": r.language,
+                "success_rate": r.success_rate,
                 "times_used": r.times_used,
                 "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
             }
@@ -422,6 +486,7 @@ async def admin_reindex(
 
     try:
         from workers.tasks import index_repository
+
         task = index_repository.delay(validated_path, service, [".py"])
         logger.info("admin_reindex: enqueued task_id=%s service=%s", task.id, service)
         return {"task_id": task.id, "status": "enqueued", "service": service}
@@ -430,7 +495,9 @@ async def admin_reindex(
         raise HTTPException(status_code=503, detail=f"Celery not available: {e}") from e
 
 
-@router.get("/pipeline/{error_id}", summary="Full pipeline state", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/pipeline/{error_id}", summary="Full pipeline state", dependencies=[Depends(_require_admin)]
+)
 async def admin_pipeline(error_id: str) -> dict:
     """Returns error + pipeline run + associated fix for a given error_id."""
     parsed_id = _parse_uuid(error_id, "error_id")
@@ -450,9 +517,12 @@ async def admin_pipeline(error_id: str) -> dict:
 
     return {
         "error": {
-            "id": str(error.id), "error_class": error.error_class,
-            "message": error.message, "service": error.service,
-            "severity": error.severity, "status": error.status,
+            "id": str(error.id),
+            "error_class": error.error_class,
+            "message": error.message,
+            "service": error.service,
+            "severity": error.severity,
+            "status": error.status,
             "created_at": error.created_at.isoformat(),
             "signature": error.signature,
         },
@@ -486,16 +556,21 @@ async def admin_audit(
                 "fix_id": r.resource_id or "",
                 "error_class": (r.extra_data or {}).get("error_class", ""),
                 "reviewer": r.actor or "system",
-                "comment": (r.extra_data or {}).get("comment") or (r.after_state or {}).get("reviewer_notes", ""),
+                "comment": (r.extra_data or {}).get("comment")
+                or (r.after_state or {}).get("reviewer_notes", ""),
                 "resource_type": r.resource_type or "",
                 "created_at": r.created_at.isoformat(),
                 # XAI fields
-                "confidence": (r.extra_data or {}).get("confidence") or (r.after_state or {}).get("confidence"),
-                "strategy": (r.extra_data or {}).get("strategy") or (r.after_state or {}).get("strategy", ""),
+                "confidence": (r.extra_data or {}).get("confidence")
+                or (r.after_state or {}).get("confidence"),
+                "strategy": (r.extra_data or {}).get("strategy")
+                or (r.after_state or {}).get("strategy", ""),
                 "pr_url": (r.after_state or {}).get("pr_url", ""),
                 "before_outcome": (r.before_state or {}).get("outcome", ""),
                 "after_outcome": (r.after_state or {}).get("outcome", ""),
-                "decision_factors": _decision_factors(r.action, r.extra_data or {}, r.after_state or {}),
+                "decision_factors": _decision_factors(
+                    r.action, r.extra_data or {}, r.after_state or {}
+                ),
             }
             for r in rows
         ],
@@ -510,21 +585,50 @@ def _decision_factors(action: str, extra: dict, after: dict) -> list[dict]:
     if conf is not None:
         pct = int(float(conf) * 100) if float(conf) <= 1 else int(float(conf))
         threshold = "above" if pct >= 70 else "below"
-        factors.append({"label": "AI Confidence", "value": f"{pct}%", "note": f"{threshold} 70% auto-merge threshold"})
+        factors.append(
+            {
+                "label": "AI Confidence",
+                "value": f"{pct}%",
+                "note": f"{threshold} 70% auto-merge threshold",
+            }
+        )
     if strategy:
-        factors.append({"label": "Strategy Used", "value": strategy, "note": "Model selected based on error class & pattern history"})
+        factors.append(
+            {
+                "label": "Strategy Used",
+                "value": strategy,
+                "note": "Model selected based on error class & pattern history",
+            }
+        )
     if action == "fix_approved":
-        factors.append({"label": "Human Decision", "value": "Approved", "note": "Reviewer accepted patch — triggers PR creation"})
+        factors.append(
+            {
+                "label": "Human Decision",
+                "value": "Approved",
+                "note": "Reviewer accepted patch — triggers PR creation",
+            }
+        )
     elif action == "fix_rejected":
-        factors.append({"label": "Human Decision", "value": "Rejected", "note": "Reviewer rejected — fix returned to pending queue"})
+        factors.append(
+            {
+                "label": "Human Decision",
+                "value": "Rejected",
+                "note": "Reviewer rejected — fix returned to pending queue",
+            }
+        )
     comment = extra.get("comment") or after.get("reviewer_notes", "")
     if comment:
-        factors.append({"label": "Reviewer Note", "value": comment, "note": "Explicit rationale logged"})
+        factors.append(
+            {"label": "Reviewer Note", "value": comment, "note": "Explicit rationale logged"}
+        )
     return factors
 
 
-
-@router.get("/strategies", summary="Strategy variants (synthesized from fixes)", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/strategies",
+    summary="Strategy variants (synthesized from fixes)",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_strategies() -> dict:
     """
     Returns strategy variant performance synthesized from Fix records.
@@ -562,22 +666,28 @@ async def admin_strategies() -> dict:
         total = r.total_uses or 0
         accepted = int(r.accepted or 0)
         rate = round((accepted / total * 100) if total > 0 else 0, 1)
-        items.append({
-            "id": f"strat-{i}",
-            "error_class": r.error_class or "unknown",
-            "variant_name": r.strategy or "unknown",
-            "status": "active" if rate >= 50 else "testing",
-            "acceptance_rate": rate,
-            "total_uses": total,
-            "success_rate": round(float(r.avg_confidence or 0) * 100, 1),
-            "generated_by": "llm",
-            "created_at": r.last_used.isoformat() if r.last_used else "",
-        })
+        items.append(
+            {
+                "id": f"strat-{i}",
+                "error_class": r.error_class or "unknown",
+                "variant_name": r.strategy or "unknown",
+                "status": "active" if rate >= 50 else "testing",
+                "acceptance_rate": rate,
+                "total_uses": total,
+                "success_rate": round(float(r.avg_confidence or 0) * 100, 1),
+                "generated_by": "llm",
+                "created_at": r.last_used.isoformat() if r.last_used else "",
+            }
+        )
 
     return {"total": len(items), "items": items}
 
 
-@router.get("/throughput", summary="Pipeline throughput (last 60min, 5min buckets)", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/throughput",
+    summary="Pipeline throughput (last 60min, 5min buckets)",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_throughput() -> dict:
     """
     Returns 12 five-minute buckets covering the last 60 minutes.
@@ -644,16 +754,22 @@ async def admin_throughput() -> dict:
         except Exception:
             await sess.rollback()
             err_ts_rows = (
-                await sess.execute(select(Error.created_at).where(Error.created_at >= since))
-            ).scalars().all()
+                (await sess.execute(select(Error.created_at).where(Error.created_at >= since)))
+                .scalars()
+                .all()
+            )
             fix_ts_rows = (
-                await sess.execute(
-                    select(Fix.approved_at).where(
-                        Fix.outcome.in_(("accepted", "auto_merged")),
-                        Fix.approved_at >= since,
+                (
+                    await sess.execute(
+                        select(Fix.approved_at).where(
+                            Fix.outcome.in_(("accepted", "auto_merged")),
+                            Fix.approved_at >= since,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for ts in err_ts_rows:
                 if ts is not None:
                     b = _bucket_index(ts)
@@ -677,7 +793,11 @@ async def admin_throughput() -> dict:
     return {"buckets": buckets}
 
 
-@router.get("/errors-by-class", summary="Error count grouped by error_class", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/errors-by-class",
+    summary="Error count grouped by error_class",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_errors_by_class() -> dict:
     """
     Returns error counts grouped by error_class, sorted descending.
@@ -689,20 +809,21 @@ async def admin_errors_by_class() -> dict:
 
     postgres = get_postgres()
     async with postgres.session() as sess:
-        rows = (await sess.execute(
-            select(Error.error_class, func.count(Error.id).label("count"))
-            .group_by(Error.error_class)
-            .order_by(func.count(Error.id).desc())
-        )).all()
+        rows = (
+            await sess.execute(
+                select(Error.error_class, func.count(Error.id).label("count"))
+                .group_by(Error.error_class)
+                .order_by(func.count(Error.id).desc())
+            )
+        ).all()
 
-    return {
-        "items": [{"class": r.error_class or "unknown", "count": r.count} for r in rows]
-    }
+    return {"items": [{"class": r.error_class or "unknown", "count": r.count} for r in rows]}
 
 
 # ═════════════════════════════════════════════════════════════════════
 # PHASE 2 ENDPOINTS
 # ═════════════════════════════════════════════════════════════════════
+
 
 @router.get("/anomalies", summary="Active anomaly alerts", dependencies=[Depends(_require_admin)])
 async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
@@ -726,8 +847,10 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
     async with postgres.session() as sess:
         # Try to read from anomaly_alerts table (may not exist yet)
         try:
-            rows = (await sess.execute(
-                text("""
+            rows = (
+                (
+                    await sess.execute(
+                        text("""
                     SELECT id, service_name, alert_type, metric_name,
                            current_value, baseline_value, z_score,
                            severity, triggered_at
@@ -737,8 +860,12 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
                     ORDER BY triggered_at DESC
                     LIMIT 20
                 """),
-                {"cutoff": cutoff},
-            )).mappings().all()
+                        {"cutoff": cutoff},
+                    )
+                )
+                .mappings()
+                .all()
+            )
             stored = [
                 {
                     "id": str(r["id"]),
@@ -746,7 +873,9 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
                     "alert_type": r["alert_type"],
                     "severity": r["severity"],
                     "current_value": float(r["current_value"]),
-                    "baseline_value": float(r["baseline_value"]) if r["baseline_value"] is not None else None,
+                    "baseline_value": float(r["baseline_value"])
+                    if r["baseline_value"] is not None
+                    else None,
                     "z_score": float(r["z_score"]) if r["z_score"] is not None else None,
                     "triggered_at": r["triggered_at"].isoformat(),
                     "message": f"{r['alert_type']} on {r['service_name']}",
@@ -764,31 +893,37 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
         baseline_start = now - timedelta(hours=1)
         baseline_end = now - timedelta(minutes=10)
 
-        recent_count = await sess.scalar(
-            select(func.count(Error.id)).where(Error.created_at >= window_start)
-        ) or 0
-        baseline_count = await sess.scalar(
-            select(func.count(Error.id)).where(
-                Error.created_at >= baseline_start,
-                Error.created_at < baseline_end,
+        recent_count = (
+            await sess.scalar(select(func.count(Error.id)).where(Error.created_at >= window_start))
+            or 0
+        )
+        baseline_count = (
+            await sess.scalar(
+                select(func.count(Error.id)).where(
+                    Error.created_at >= baseline_start,
+                    Error.created_at < baseline_end,
+                )
             )
-        ) or 0
+            or 0
+        )
 
         recent_rate = recent_count / 10.0
         baseline_rate = baseline_count / 50.0
 
         if baseline_rate > 0 and recent_rate >= baseline_rate * 2.0:
-            live_anomalies.append({
-                "id": "live-rate-spike",
-                "service_name": "all",
-                "alert_type": "error_rate_surge",
-                "severity": "critical" if recent_rate >= baseline_rate * 3 else "warning",
-                "current_value": round(recent_rate, 2),
-                "baseline_value": round(baseline_rate, 2),
-                "z_score": round((recent_rate - baseline_rate) / max(baseline_rate, 0.01), 2),
-                "triggered_at": now.isoformat(),
-                "message": f"Error rate {recent_rate:.1f}/min is {recent_rate/max(baseline_rate,0.01):.1f}x the 1h baseline ({baseline_rate:.1f}/min)",
-            })
+            live_anomalies.append(
+                {
+                    "id": "live-rate-spike",
+                    "service_name": "all",
+                    "alert_type": "error_rate_surge",
+                    "severity": "critical" if recent_rate >= baseline_rate * 3 else "warning",
+                    "current_value": round(recent_rate, 2),
+                    "baseline_value": round(baseline_rate, 2),
+                    "z_score": round((recent_rate - baseline_rate) / max(baseline_rate, 0.01), 2),
+                    "triggered_at": now.isoformat(),
+                    "message": f"Error rate {recent_rate:.1f}/min is {recent_rate / max(baseline_rate, 0.01):.1f}x the 1h baseline ({baseline_rate:.1f}/min)",
+                }
+            )
 
     all_alerts = stored + live_anomalies
     return {
@@ -798,7 +933,11 @@ async def admin_anomalies(hours: int = Query(4, ge=1, le=48)) -> dict:
     }
 
 
-@router.get("/confidence-trend", summary="Weekly acceptance rate trend", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/confidence-trend",
+    summary="Weekly acceptance rate trend",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
     """
     Returns per-ISO-week acceptance rate and average confidence for the last N weeks.
@@ -818,59 +957,74 @@ async def admin_confidence_trend(weeks: int = Query(8, ge=2, le=26)) -> dict:
     buckets = []
     async with postgres.session() as sess:
         try:
-            rows = (await sess.execute(
-                select(
-                    func.date_trunc("week", Fix.created_at).label("week"),
-                    func.count(Fix.id).label("total"),
-                    func.sum(
-                        sa_case((Fix.outcome.in_(("accepted", "auto_merged")), 1), else_=0)
-                    ).label("accepted"),
-                    func.avg(Fix.confidence).label("avg_confidence"),
+            rows = (
+                await sess.execute(
+                    select(
+                        func.date_trunc("week", Fix.created_at).label("week"),
+                        func.count(Fix.id).label("total"),
+                        func.sum(
+                            sa_case((Fix.outcome.in_(("accepted", "auto_merged")), 1), else_=0)
+                        ).label("accepted"),
+                        func.avg(Fix.confidence).label("avg_confidence"),
+                    )
+                    .where(Fix.created_at >= since)
+                    .group_by(func.date_trunc("week", Fix.created_at))
+                    .order_by(func.date_trunc("week", Fix.created_at))
                 )
-                .where(Fix.created_at >= since)
-                .group_by(func.date_trunc("week", Fix.created_at))
-                .order_by(func.date_trunc("week", Fix.created_at))
-            )).all()
+            ).all()
 
             for r in rows:
                 total = r.total or 1
                 accepted = int(r.accepted or 0)
-                buckets.append({
-                    "week": r.week.strftime("%Y-W%V") if r.week else "",
-                    "week_start": r.week.isoformat() if r.week else "",
-                    "total": total,
-                    "accepted": accepted,
-                    "acceptance_rate": round(accepted / total * 100, 1),
-                    "avg_confidence": round(float(r.avg_confidence or 0) * 100, 1),
-                })
+                buckets.append(
+                    {
+                        "week": r.week.strftime("%Y-W%V") if r.week else "",
+                        "week_start": r.week.isoformat() if r.week else "",
+                        "total": total,
+                        "accepted": accepted,
+                        "acceptance_rate": round(accepted / total * 100, 1),
+                        "avg_confidence": round(float(r.avg_confidence or 0) * 100, 1),
+                    }
+                )
         except Exception as e:
             await sess.rollback()
             logger.warning("confidence-trend query failed: %s — returning empty", e)
             # Fallback: return a simple approved/total count without week grouping
             try:
-                total = await sess.scalar(select(func.count(Fix.id)).where(Fix.created_at >= since)) or 0
-                accepted = await sess.scalar(
-                    select(func.count(Fix.id))
-                    .where(Fix.created_at >= since, Fix.outcome.in_(("accepted", "auto_merged")))
-                ) or 0
+                total = (
+                    await sess.scalar(select(func.count(Fix.id)).where(Fix.created_at >= since))
+                    or 0
+                )
+                accepted = (
+                    await sess.scalar(
+                        select(func.count(Fix.id)).where(
+                            Fix.created_at >= since, Fix.outcome.in_(("accepted", "auto_merged"))
+                        )
+                    )
+                    or 0
+                )
                 if total > 0:
                     from datetime import datetime as dt2
-                    buckets.append({
-                        "week": dt2.now(UTC).strftime("%Y-W%V"),
-                        "week_start": since.isoformat(),
-                        "total": total,
-                        "accepted": accepted,
-                        "acceptance_rate": round(accepted / total * 100, 1),
-                        "avg_confidence": 0,
-                    })
+
+                    buckets.append(
+                        {
+                            "week": dt2.now(UTC).strftime("%Y-W%V"),
+                            "week_start": since.isoformat(),
+                            "total": total,
+                            "accepted": accepted,
+                            "acceptance_rate": round(accepted / total * 100, 1),
+                            "avg_confidence": 0,
+                        }
+                    )
             except Exception:
                 pass
 
     return {"weeks": weeks, "buckets": buckets}
 
 
-
-@router.get("/export/fine-tuning", summary="Fine-tuning data export", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/export/fine-tuning", summary="Fine-tuning data export", dependencies=[Depends(_require_admin)]
+)
 async def admin_export_fine_tuning(
     dry_run: bool = Query(True),
     days: int = Query(30, ge=1, le=365),
@@ -882,8 +1036,10 @@ async def admin_export_fine_tuning(
     """
     from datetime import datetime as dt
     from datetime import timedelta
+
     try:
         from export.fine_tuning_exporter import FineTuningExporter
+
         postgres = get_postgres()
         exporter = FineTuningExporter(postgres=postgres)
         since = dt.now(UTC) - timedelta(days=days)
@@ -939,6 +1095,7 @@ async def admin_analyse_error(error_id: str) -> dict:
     task_id = None
     try:
         from workers.tasks import analyze_error
+
         result = analyze_error.delay(parsed_id, priority="P1")
         task_id = result.id
         logger.info("Queued via Celery: task_id=%s error_id=%s", task_id, parsed_id)
@@ -956,12 +1113,14 @@ async def admin_analyse_error(error_id: str) -> dict:
                 llm = get_llm_router(redis_client=redis.client)
                 orch = Orchestrator(postgres=postgres, redis=redis, llm_router=llm, repo_path=".")
                 res = await orch.run(parsed_id)
-                await get_broadcaster().publish({
-                    "type": "fix.new",
-                    "error_id": parsed_id,
-                    "status": res.status,
-                    "fix_id": res.fix_id,
-                })
+                await get_broadcaster().publish(
+                    {
+                        "type": "fix.new",
+                        "error_id": parsed_id,
+                        "status": res.status,
+                        "fix_id": res.fix_id,
+                    }
+                )
                 logger.info("Inline pipeline done: %s → %s", parsed_id, res.status)
             except Exception as e:
                 logger.error("Inline pipeline failed for %s: %s", parsed_id, e)
@@ -978,11 +1137,14 @@ async def admin_analyse_error(error_id: str) -> dict:
     # Publish SSE event — client knows analysis started
     try:
         from api.events.broadcaster import get_broadcaster
-        await get_broadcaster().publish({
-            "type": "error.analyzing",
-            "error_id": parsed_id,
-            "task_id": task_id,
-        })
+
+        await get_broadcaster().publish(
+            {
+                "type": "error.analyzing",
+                "error_id": parsed_id,
+                "task_id": task_id,
+            }
+        )
     except Exception:
         pass
 
@@ -998,6 +1160,7 @@ async def admin_analyse_error(error_id: str) -> dict:
 # PHASE 3 ENDPOINTS
 # ═════════════════════════════════════════════════════════════════════
 
+
 @router.get("/workers", summary="Celery worker status", dependencies=[Depends(_require_admin)])
 async def admin_workers() -> dict:
     """
@@ -1009,6 +1172,7 @@ async def admin_workers() -> dict:
         import asyncio
 
         from workers.main import celery_app
+
         loop = asyncio.get_event_loop()
 
         # We use a timeout to prevent hanging if Celery is down
@@ -1018,7 +1182,7 @@ async def admin_workers() -> dict:
                 "active": i.active() or {},
                 "reserved": i.reserved() or {},
                 "stats": i.stats() or {},
-                "ping": i.ping() or {}
+                "ping": i.ping() or {},
             }
 
         data = await loop.run_in_executor(None, _get_stats)
@@ -1026,34 +1190,41 @@ async def admin_workers() -> dict:
         workers = []
         for worker_name, stats in data["stats"].items():
             active_tasks = data["active"].get(worker_name, [])
-            workers.append({
-                "name": worker_name,
-                "status": "online" if worker_name in data["ping"] else "offline",
-                "concurrency": stats.get("pool", {}).get("max-concurrency", 0),
-                "active_tasks": len(active_tasks),
-                "processed": stats.get("total", {}).get("workers.tasks.analyze_error", 0),
-                "tasks": [
-                    {
-                        "id": t.get("id"),
-                        "name": t.get("name"),
-                        "args": t.get("args"),
-                        "time_start": t.get("time_start")
-                    } for t in active_tasks
-                ]
-            })
+            workers.append(
+                {
+                    "name": worker_name,
+                    "status": "online" if worker_name in data["ping"] else "offline",
+                    "concurrency": stats.get("pool", {}).get("max-concurrency", 0),
+                    "active_tasks": len(active_tasks),
+                    "processed": stats.get("total", {}).get("workers.tasks.analyze_error", 0),
+                    "tasks": [
+                        {
+                            "id": t.get("id"),
+                            "name": t.get("name"),
+                            "args": t.get("args"),
+                            "time_start": t.get("time_start"),
+                        }
+                        for t in active_tasks
+                    ],
+                }
+            )
 
         return {
             "status": "ok",
             "workers": workers,
             "total_active": sum(w["active_tasks"] for w in workers),
-            "total_processed": sum(w["processed"] for w in workers)
+            "total_processed": sum(w["processed"] for w in workers),
         }
     except Exception as e:
         logger.error("Failed to fetch worker stats: %s", e)
         return {"status": "error", "error": str(e), "workers": []}
 
 
-@router.get("/search", summary="Global search across errors/fixes/audit", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/search",
+    summary="Global search across errors/fixes/audit",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_search(q: str = Query(..., min_length=2, max_length=200)) -> dict:
     """
     Searches errors (message, error_class, service), fixes (strategy, outcome),
@@ -1070,78 +1241,114 @@ async def admin_search(q: str = Query(..., min_length=2, max_length=200)) -> dic
 
     async with postgres.session() as sess:
         # Errors
-        err_rows = (await sess.execute(
-            select(Error.id, Error.error_class, Error.message, Error.service, Error.status, Error.created_at)
-            .where(or_(
-                func.lower(Error.message).like(term),
-                func.lower(Error.error_class).like(term),
-                func.lower(Error.service).like(term),
-            ))
-            .order_by(Error.created_at.desc())
-            .limit(10)
-        )).all()
+        err_rows = (
+            await sess.execute(
+                select(
+                    Error.id,
+                    Error.error_class,
+                    Error.message,
+                    Error.service,
+                    Error.status,
+                    Error.created_at,
+                )
+                .where(
+                    or_(
+                        func.lower(Error.message).like(term),
+                        func.lower(Error.error_class).like(term),
+                        func.lower(Error.service).like(term),
+                    )
+                )
+                .order_by(Error.created_at.desc())
+                .limit(10)
+            )
+        ).all()
 
         for r in err_rows:
-            results.append({
-                "type": "error",
-                "id": str(r.id),
-                "title": r.error_class or "unknown",
-                "subtitle": (r.message or "")[:120],
-                "href": f"/errors?highlight={r.id}",
-                "meta": r.status,
-            })
+            results.append(
+                {
+                    "type": "error",
+                    "id": str(r.id),
+                    "title": r.error_class or "unknown",
+                    "subtitle": (r.message or "")[:120],
+                    "href": f"/errors?highlight={r.id}",
+                    "meta": r.status,
+                }
+            )
 
         # Fixes
         from sqlalchemy import String as SAString
-        fix_rows = (await sess.execute(
-            select(Fix.id, Fix.error_id, Fix.strategy, Fix.outcome, Fix.confidence, Fix.created_at)
-            .where(or_(
-                func.lower(Fix.strategy).like(term),
-                func.lower(Fix.outcome).like(term),
-                func.lower(Fix.error_id.cast(SAString)).like(term),
-            ))
-            .order_by(Fix.created_at.desc())
-            .limit(10)
-        )).all()
+
+        fix_rows = (
+            await sess.execute(
+                select(
+                    Fix.id, Fix.error_id, Fix.strategy, Fix.outcome, Fix.confidence, Fix.created_at
+                )
+                .where(
+                    or_(
+                        func.lower(Fix.strategy).like(term),
+                        func.lower(Fix.outcome).like(term),
+                        func.lower(Fix.error_id.cast(SAString)).like(term),
+                    )
+                )
+                .order_by(Fix.created_at.desc())
+                .limit(10)
+            )
+        ).all()
 
         for r in fix_rows:
-            results.append({
-                "type": "fix",
-                "id": str(r.id),
-                "title": f"fix · {r.strategy}",
-                "subtitle": f"error: {str(r.error_id)[:14]}… | outcome: {r.outcome or 'pending'}",
-                "href": f"/fixes?highlight={r.id}",
-                "meta": f"{int((r.confidence or 0)*100)}%" if r.confidence else None,
-            })
+            results.append(
+                {
+                    "type": "fix",
+                    "id": str(r.id),
+                    "title": f"fix · {r.strategy}",
+                    "subtitle": f"error: {str(r.error_id)[:14]}… | outcome: {r.outcome or 'pending'}",
+                    "href": f"/fixes?highlight={r.id}",
+                    "meta": f"{int((r.confidence or 0) * 100)}%" if r.confidence else None,
+                }
+            )
 
         # Audit log
         try:
-            audit_rows = (await sess.execute(
-                select(AuditLog.id, AuditLog.action, AuditLog.actor, AuditLog.resource_id, AuditLog.created_at)
-                .where(or_(
-                    func.lower(AuditLog.action).like(term),
-                    func.lower(AuditLog.actor).like(term),
-                ))
-                .order_by(AuditLog.created_at.desc())
-                .limit(5)
-            )).all()
+            audit_rows = (
+                await sess.execute(
+                    select(
+                        AuditLog.id,
+                        AuditLog.action,
+                        AuditLog.actor,
+                        AuditLog.resource_id,
+                        AuditLog.created_at,
+                    )
+                    .where(
+                        or_(
+                            func.lower(AuditLog.action).like(term),
+                            func.lower(AuditLog.actor).like(term),
+                        )
+                    )
+                    .order_by(AuditLog.created_at.desc())
+                    .limit(5)
+                )
+            ).all()
 
             for r in audit_rows:
-                results.append({
-                    "type": "audit",
-                    "id": str(r.id),
-                    "title": r.action or "audit event",
-                    "subtitle": f"by {r.actor or 'system'} · resource: {str(r.resource_id or '')[:14]}",
-                    "href": "/audit",
-                    "meta": None,
-                })
+                results.append(
+                    {
+                        "type": "audit",
+                        "id": str(r.id),
+                        "title": r.action or "audit event",
+                        "subtitle": f"by {r.actor or 'system'} · resource: {str(r.resource_id or '')[:14]}",
+                        "href": "/audit",
+                        "meta": None,
+                    }
+                )
         except Exception:
             pass  # AuditLog may not exist yet
 
     return {"query": q, "total": len(results), "results": results}
 
 
-@router.get("/rate-limits", summary="Redis rate-limit counters", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/rate-limits", summary="Redis rate-limit counters", dependencies=[Depends(_require_admin)]
+)
 async def admin_rate_limits() -> dict:
     """
     Reads all rate-limit keys from Redis (pattern: ratelimit:*).
@@ -1182,16 +1389,18 @@ async def admin_rate_limits() -> dict:
                     endpoint = parts[1] if len(parts) > 1 else ""
                     identifier = parts[2] if len(parts) > 2 else key_str
 
-                    entries.append({
-                        "key": key_str,
-                        "endpoint": endpoint,
-                        "identifier": identifier,
-                        "hits": hits,
-                        "limit": limit,
-                        "window_seconds": window,
-                        "blocked": hits >= limit,
-                        "ttl_seconds": max(int(ttl or 0), 0),
-                    })
+                    entries.append(
+                        {
+                            "key": key_str,
+                            "endpoint": endpoint,
+                            "identifier": identifier,
+                            "hits": hits,
+                            "limit": limit,
+                            "window_seconds": window,
+                            "blocked": hits >= limit,
+                            "ttl_seconds": max(int(ttl or 0), 0),
+                        }
+                    )
                 except Exception:
                     continue
 
@@ -1205,12 +1414,18 @@ async def admin_rate_limits() -> dict:
 
     except Exception as exc:
         logger.error("rate-limits error: %s", exc)
-        return {"status": "error", "error": str(exc), "total_keys": 0, "blocked_count": 0, "entries": []}
+        return {
+            "status": "error",
+            "error": str(exc),
+            "total_keys": 0,
+            "blocked_count": 0,
+            "entries": [],
+        }
 
 
 # ── Pattern Auto-Promotion (Feature 16) ───────────────────────────────────────
 
-_PROMO_THRESHOLD_TIMES_USED = 3      # minimum times_used to be eligible
+_PROMO_THRESHOLD_TIMES_USED = 3  # minimum times_used to be eligible
 _PROMO_THRESHOLD_SUCCESS_RATE = 0.75  # minimum success_rate (0-1) to be eligible
 
 
@@ -1232,15 +1447,21 @@ async def pattern_promotion_candidates() -> dict:
 
     postgres = get_postgres()
     async with postgres.session() as sess:
-        rows = (await sess.execute(
-            select(PatternLibrary)
-            .where(
-                PatternLibrary.is_active == False,  # noqa: E712
-                PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED,
-                PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE,
+        rows = (
+            (
+                await sess.execute(
+                    select(PatternLibrary)
+                    .where(
+                        PatternLibrary.is_active == False,  # noqa: E712
+                        PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED,
+                        PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE,
+                    )
+                    .order_by(PatternLibrary.success_rate.desc())
+                )
             )
-            .order_by(PatternLibrary.success_rate.desc())
-        )).scalars().all()
+            .scalars()
+            .all()
+        )
 
     candidates = [
         {
@@ -1287,14 +1508,19 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
     promoted = []
 
     async with postgres.session() as sess:
-        rows = (await sess.execute(
-            select(PatternLibrary)
-            .where(
-                PatternLibrary.is_active == False,  # noqa: E712
-                PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED,
-                PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE,
+        rows = (
+            (
+                await sess.execute(
+                    select(PatternLibrary).where(
+                        PatternLibrary.is_active == False,  # noqa: E712
+                        PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED,
+                        PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE,
+                    )
+                )
             )
-        )).scalars().all()
+            .scalars()
+            .all()
+        )
 
         if not dry_run:
             for pattern in rows:
@@ -1322,7 +1548,9 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
                     )
                     sess.add(audit)
                 except Exception as audit_exc:
-                    logger.warning("Could not write audit for pattern %s: %s", pattern.id, audit_exc)
+                    logger.warning(
+                        "Could not write audit for pattern %s: %s", pattern.id, audit_exc
+                    )
 
         promoted = [
             {
@@ -1334,20 +1562,20 @@ async def pattern_auto_promote(dry_run: bool = Query(default=False)) -> dict:
             for p in rows
         ]
 
-    logger.info(
-        "Pattern auto-promote: dry_run=%s promoted=%d patterns",
-        dry_run, len(promoted)
-    )
+    logger.info("Pattern auto-promote: dry_run=%s promoted=%d patterns", dry_run, len(promoted))
 
     # Broadcast SSE event so the live stream picks it up
     if not dry_run and promoted:
         try:
             from api.events.broadcaster import get_broadcaster
-            await get_broadcaster().publish({
-                "type": "patterns.promoted",
-                "count": len(promoted),
-                "pattern_ids": [p["id"] for p in promoted],
-            })
+
+            await get_broadcaster().publish(
+                {
+                    "type": "patterns.promoted",
+                    "count": len(promoted),
+                    "pattern_ids": [p["id"] for p in promoted],
+                }
+            )
         except Exception:
             pass
 
@@ -1375,35 +1603,39 @@ async def pattern_stats() -> dict:
 
     postgres = get_postgres()
     async with postgres.session() as sess:
-        totals = (await sess.execute(
-            select(
-                func.count().label("total"),
-                func.sum(
-                    sa_case((PatternLibrary.is_active == True, 1), else_=0)  # noqa: E712
-                ).label("active_raw"),
-                func.sum(
-                    sa_case(
-                        (
-                            (PatternLibrary.is_active == False)  # noqa: E712
-                            & (PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED)
-                            & (PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE),
-                            1,
-                        ),
-                        else_=0,
-                    )
-                ).label("promo_raw"),
-                func.avg(PatternLibrary.success_rate).label("avg_success_rate"),
-                func.avg(PatternLibrary.times_used).label("avg_times_used"),
+        totals = (
+            await sess.execute(
+                select(
+                    func.count().label("total"),
+                    func.sum(
+                        sa_case((PatternLibrary.is_active == True, 1), else_=0)  # noqa: E712
+                    ).label("active_raw"),
+                    func.sum(
+                        sa_case(
+                            (
+                                (PatternLibrary.is_active == False)  # noqa: E712
+                                & (PatternLibrary.times_used >= _PROMO_THRESHOLD_TIMES_USED)
+                                & (PatternLibrary.success_rate >= _PROMO_THRESHOLD_SUCCESS_RATE),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ).label("promo_raw"),
+                    func.avg(PatternLibrary.success_rate).label("avg_success_rate"),
+                    func.avg(PatternLibrary.times_used).label("avg_times_used"),
+                )
             )
-        )).one()
+        ).one()
 
         # Top 5 error classes by pattern count
-        top_rows = (await sess.execute(
-            select(PatternLibrary.error_class, func.count().label("cnt"))
-            .group_by(PatternLibrary.error_class)
-            .order_by(func.count().desc())
-            .limit(5)
-        )).all()
+        top_rows = (
+            await sess.execute(
+                select(PatternLibrary.error_class, func.count().label("cnt"))
+                .group_by(PatternLibrary.error_class)
+                .order_by(func.count().desc())
+                .limit(5)
+            )
+        ).all()
 
     total = totals.total or 0
     try:
@@ -1423,13 +1655,13 @@ async def pattern_stats() -> dict:
         "avg_success_rate": round(float(totals.avg_success_rate or 0), 3),
         "avg_times_used": round(float(totals.avg_times_used or 0), 1),
         "top_error_classes": [
-            {"error_class": r.error_class, "pattern_count": r.cnt}
-            for r in top_rows
+            {"error_class": r.error_class, "pattern_count": r.cnt} for r in top_rows
         ],
     }
 
 
 # ── Multi-Repo Policy Management ──────────────────────────────────────────────
+
 
 class RepoPolicyRequest(BaseModel):
     repo_full_name: str = Field(..., min_length=3, description="GitHub owner/repo slug")
@@ -1442,7 +1674,11 @@ class RepoPolicyRequest(BaseModel):
     is_active: bool = Field(default=True)
 
 
-@router.get("/policies", summary="List configured repo repair policies", dependencies=[Depends(_require_admin)])
+@router.get(
+    "/policies",
+    summary="List configured repo repair policies",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_list_policies() -> dict:
     """List all repository repair policies controlling workspace execution & PR modes."""
     postgres = get_postgres()
@@ -1450,12 +1686,18 @@ async def admin_list_policies() -> dict:
     return {"count": len(items), "items": items}
 
 
-@router.put("/policies/{service_name}", summary="Create or update a service repo policy", dependencies=[Depends(_require_admin)])
+@router.put(
+    "/policies/{service_name}",
+    summary="Create or update a service repo policy",
+    dependencies=[Depends(_require_admin)],
+)
 async def admin_upsert_policy(service_name: str, body: RepoPolicyRequest) -> dict:
     """Create or update a service's repository mapping and PR repair mode policy."""
     postgres = get_postgres()
-    saved = await postgres.upsert_repo_policy({
-        "service_name": service_name,
-        **body.model_dump(),
-    })
+    saved = await postgres.upsert_repo_policy(
+        {
+            "service_name": service_name,
+            **body.model_dump(),
+        }
+    )
     return {"status": "saved", "policy": saved}

@@ -29,6 +29,7 @@ Usage:
     # cascade.propagation_path = ["payment-service", "notification-service"]
     # cascade.affected_services = ["order-service", "payment-service", "notification-service"]
 """
+
 from __future__ import annotations
 
 import logging
@@ -43,19 +44,20 @@ class FaultCascade:
     """
     Structured result of fault propagation analysis for a single distributed trace.
     """
+
     trace_id: str
-    root_service: str                    # Service where the fault ORIGINATED
-    root_span_id: str | None             # Span ID of the earliest error
-    root_operation: str | None           # Operation name at the origin
-    propagation_path: list[str]          # Ordered path: root → downstream services
-    affected_services: list[str]         # All services with error spans
-    non_error_services: list[str]        # Services in trace without errors (innocent)
+    root_service: str  # Service where the fault ORIGINATED
+    root_span_id: str | None  # Span ID of the earliest error
+    root_operation: str | None  # Operation name at the origin
+    propagation_path: list[str]  # Ordered path: root → downstream services
+    affected_services: list[str]  # All services with error spans
+    non_error_services: list[str]  # Services in trace without errors (innocent)
     total_span_count: int
     error_span_count: int
-    root_error_message: str | None       # Error message from root span
-    root_file_path: str | None           # code.filepath from OTel attributes
-    root_function: str | None            # code.function from OTel attributes
-    blame_confidence: float              # 0.0–1.0: how certain we are about root_service
+    root_error_message: str | None  # Error message from root span
+    root_file_path: str | None  # code.filepath from OTel attributes
+    root_function: str | None  # code.function from OTel attributes
+    blame_confidence: float  # 0.0–1.0: how certain we are about root_service
     analysis_notes: list[str] = field(default_factory=list)
 
     @property
@@ -123,9 +125,7 @@ class FaultPropagationMapper:
         root_service = root_span["service_name"]
 
         # Build propagation path: BFS from root_span outward through error spans
-        propagation_path = self._build_propagation_path(
-            root_span, error_spans, span_map
-        )
+        propagation_path = self._build_propagation_path(root_span, error_spans, span_map)
 
         # Confidence scoring
         confidence, notes = self._compute_confidence(
@@ -159,7 +159,10 @@ class FaultPropagationMapper:
 
         logger.info(
             "FaultPropagationMapper: trace=%s root=%s path=%s confidence=%.2f",
-            trace_id[:12], root_service, " → ".join(propagation_path), confidence,
+            trace_id[:12],
+            root_service,
+            " → ".join(propagation_path),
+            confidence,
         )
         return cascade
 
@@ -167,6 +170,7 @@ class FaultPropagationMapper:
         """Persist the FaultCascade to Neo4j FailureCascade node."""
         if neo4j is None:
             from storage.neo4j_client import get_neo4j
+
             neo4j = get_neo4j()
         try:
             await neo4j.store_failure_cascade(
@@ -292,7 +296,8 @@ class FaultPropagationMapper:
                 )
 
         orphans = [
-            s for s in error_spans
+            s
+            for s in error_spans
             if s.get("parent_span_id")
             and s["parent_span_id"] not in span_map
             and s["span_id"] != root_span["span_id"]

@@ -7,6 +7,7 @@ Usage:
   poetry run python run_benchmarks.py
   poetry run python run_benchmarks.py --output metrics_results/benchmark_results.json --csv metrics_results/confidence_vs_outcome.csv
 """
+
 import argparse
 import asyncio
 import sys
@@ -95,9 +96,15 @@ async def run_evaluation_suite(output_json: Path, output_csv: Path) -> None:
 
     print(f"\nCompleted {len(results)} benchmark cases in {total_ms:.1f}ms.")
     print("-" * 50)
-    print(f"  * Resolved Cases:            {metrics.get('resolved_count')} / {metrics.get('total_cases')} ({metrics.get('resolved_rate') * 100:.1f}%)")
-    print(f"  * Escalated Cases:           {metrics.get('escalated_count')} / {metrics.get('total_cases')} ({metrics.get('escalated_rate') * 100:.1f}%)")
-    print(f"  * Auto-Approved Fixes:       {metrics.get('auto_approved_count')} / {metrics.get('total_cases')} ({metrics.get('auto_approved_rate') * 100:.1f}%)")
+    print(
+        f"  * Resolved Cases:            {metrics.get('resolved_count')} / {metrics.get('total_cases')} ({metrics.get('resolved_rate') * 100:.1f}%)"
+    )
+    print(
+        f"  * Escalated Cases:           {metrics.get('escalated_count')} / {metrics.get('total_cases')} ({metrics.get('escalated_rate') * 100:.1f}%)"
+    )
+    print(
+        f"  * Auto-Approved Fixes:       {metrics.get('auto_approved_count')} / {metrics.get('total_cases')} ({metrics.get('auto_approved_rate') * 100:.1f}%)"
+    )
     print(f"  * Ground Truth Match Rate:   {metrics.get('ground_truth_match_rate') * 100:.1f}%")
     print(f"  * Average Latency:           {metrics.get('average_duration_ms')} ms")
     print(f"  * Average Confidence:        {metrics.get('average_confidence'):.2f}")

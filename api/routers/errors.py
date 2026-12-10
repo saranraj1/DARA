@@ -2,6 +2,7 @@
 DARA — Errors Router
 Handles direct error ingestion and error record retrieval.
 """
+
 from __future__ import annotations
 
 import logging
@@ -62,9 +63,7 @@ async def ingest_error(
             dedup.existing_error_id,
             dedup.existing_status,
         )
-        metrics.duplicates_detected.labels(
-            service=classified.get("service") or "unknown"
-        ).inc()
+        metrics.duplicates_detected.labels(service=classified.get("service") or "unknown").inc()
         return ErrorIngestResponse(
             id=dedup.existing_error_id,
             deduplicated=True,
@@ -88,9 +87,7 @@ async def ingest_error(
             task_id=f"analyze:{error_id}",
         )
     except Exception as e:
-        logger.warning(
-            "Celery dispatch failed — error persisted as pending: %s", e
-        )
+        logger.warning("Celery dispatch failed — error persisted as pending: %s", e)
 
     try:
         await get_broadcaster().publish(
@@ -105,7 +102,9 @@ async def ingest_error(
     except Exception:
         pass
 
-    logger.info("Error ingested", extra={"error_id": error_id, "error_class": classified["error_class"]})
+    logger.info(
+        "Error ingested", extra={"error_id": error_id, "error_class": classified["error_class"]}
+    )
     return ErrorIngestResponse(id=error_id, deduplicated=False)
 
 
@@ -119,7 +118,9 @@ async def get_error(error_id: str) -> ErrorResponse:
     try:
         error = await postgres.get_error(error_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid error_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid error_id format (must be a UUID)"
+        ) from exc
     if not error:
         raise HTTPException(status_code=404, detail="Error not found")
     return ErrorResponse(
@@ -149,7 +150,9 @@ async def get_analysis(error_id: str) -> JSONResponse:
     try:
         error = await postgres.get_error(error_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid error_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid error_id format (must be a UUID)"
+        ) from exc
     if not error:
         raise HTTPException(status_code=404, detail="Error not found")
 

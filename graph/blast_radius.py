@@ -21,6 +21,7 @@ Architecture:
     ├─ _detect_api_contracts(patches)
     └─ _trigger_consumer_tests(consumers) if contract modified
 """
+
 from __future__ import annotations
 
 import logging
@@ -105,8 +106,8 @@ class BlastRadiusReport:
         if self.downstream_services:
             for ds in self.downstream_services[:5]:
                 lines.append(
-                    f"  - {ds.get('service')} (hop={ds.get('hop_count',1)}, "
-                    f"calls={ds.get('call_count',0)})"
+                    f"  - {ds.get('service')} (hop={ds.get('hop_count', 1)}, "
+                    f"calls={ds.get('call_count', 0)})"
                 )
         if self.shared_api_contracts:
             lines.append("⚠️  SHARED API CONTRACTS MODIFIED:")
@@ -153,18 +154,14 @@ class BlastRadiusAnalyzer:
             report.downstream_services = await self._get_downstream(service_name)
 
             # 2. Downstream functions from Neo4j call graph
-            report.downstream_functions = await self._get_downstream_functions(
-                fix, service_name
-            )
+            report.downstream_functions = await self._get_downstream_functions(fix, service_name)
 
             # 3. Detect API contract changes
             report.shared_api_contracts = self._detect_api_contracts(fix)
 
             # 4. Trigger consumer tests if a contract was modified
             if report.shared_api_contracts and report.downstream_services:
-                consumer_names = [
-                    ds.get("service", "") for ds in report.downstream_services[:5]
-                ]
+                consumer_names = [ds.get("service", "") for ds in report.downstream_services[:5]]
                 report.consumer_test_results = await self._trigger_consumer_tests(
                     consumer_names, report.shared_api_contracts
                 )
@@ -231,7 +228,8 @@ class BlastRadiusAnalyzer:
                 continue
             # Content check: scan added lines in the diff for contract patterns
             added_lines = "\n".join(
-                line[1:] for line in patch.unified_diff.splitlines()
+                line[1:]
+                for line in patch.unified_diff.splitlines()
                 if line.startswith("+") and not line.startswith("+++")
             )
             if any(p.search(added_lines) for p in _CONTRACT_PATTERNS):
@@ -261,44 +259,55 @@ class BlastRadiusAnalyzer:
             if not svc_repo.exists():
                 logger.debug(
                     "BlastRadius: consumer service %s not at %s — skipping test trigger",
-                    svc_name, svc_repo,
+                    svc_name,
+                    svc_repo,
                 )
-                results.append(ConsumerTestResult(
-                    service=svc_name, passed=True,
-                    failure_log="Repo not locally accessible — tests not run",
-                ))
+                results.append(
+                    ConsumerTestResult(
+                        service=svc_name,
+                        passed=True,
+                        failure_log="Repo not locally accessible — tests not run",
+                    )
+                )
                 continue
 
             logger.info(
                 "BlastRadius: triggering consumer tests for %s (contract: %s)",
-                svc_name, contract_files[:2],
+                svc_name,
+                contract_files[:2],
             )
             try:
                 runner = TestRunner(repo_path=str(svc_repo))
                 tr = await runner.run(patches=[], timeout_seconds=60)
                 failure_log = "; ".join(
-                    f"{f['nodeid']}: {str(f.get('message',''))[:100]}"
-                    for f in tr.failures[:3]
+                    f"{f['nodeid']}: {str(f.get('message', ''))[:100]}" for f in tr.failures[:3]
                 )
-                results.append(ConsumerTestResult(
-                    service=svc_name,
-                    passed=tr.passed,
-                    test_count=tr.test_count,
-                    failure_log=failure_log,
-                ))
+                results.append(
+                    ConsumerTestResult(
+                        service=svc_name,
+                        passed=tr.passed,
+                        test_count=tr.test_count,
+                        failure_log=failure_log,
+                    )
+                )
                 if not tr.passed:
                     logger.warning(
                         "BlastRadius: consumer %s FAILED (%d tests). log=%s",
-                        svc_name, tr.tests_failed, failure_log[:200],
+                        svc_name,
+                        tr.tests_failed,
+                        failure_log[:200],
                     )
             except Exception as exc:
                 logger.warning(
                     "BlastRadius: consumer test trigger for %s failed: %s", svc_name, exc
                 )
-                results.append(ConsumerTestResult(
-                    service=svc_name, passed=True,
-                    failure_log=f"Test runner error: {exc}",
-                ))
+                results.append(
+                    ConsumerTestResult(
+                        service=svc_name,
+                        passed=True,
+                        failure_log=f"Test runner error: {exc}",
+                    )
+                )
         return results
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -345,16 +354,21 @@ class BlastRadiusAnalyzer:
 # Utilities
 # ──────────────────────────────────────────────────────────────────────────────
 
+
 def _infer_function_name(unified_diff: str) -> str | None:
     """
     Heuristically extract the primary function name from a unified diff.
     Looks for def/func/function declarations in changed lines.
     """
     patterns = [
-        re.compile(r"^[+-]\s*(?:async\s+)?def\s+(\w+)\s*\(", re.MULTILINE),   # Python
+        re.compile(r"^[+-]\s*(?:async\s+)?def\s+(\w+)\s*\(", re.MULTILINE),  # Python
         re.compile(r"^[+-]\s*func\s+(?:\(\w+\s+\*?\w+\)\s+)?(\w+)\s*\(", re.MULTILINE),  # Go
-        re.compile(r"^[+-]\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(", re.MULTILINE),  # JS/TS
-        re.compile(r"^[+-]\s*(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(", re.MULTILINE),  # Arrow fn
+        re.compile(
+            r"^[+-]\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(", re.MULTILINE
+        ),  # JS/TS
+        re.compile(
+            r"^[+-]\s*(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(", re.MULTILINE
+        ),  # Arrow fn
     ]
     for pat in patterns:
         m = pat.search(unified_diff)

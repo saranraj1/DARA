@@ -2,6 +2,7 @@
 DARA — GitHub & Slack Webhook Router
 Handles HMAC-verified webhook payloads from GitHub and Slack.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -126,11 +127,14 @@ def _verify_github_signature(body: bytes, signature_header: str | None) -> bool:
         return False
     if not signature_header or not signature_header.startswith("sha256="):
         return False
-    expected = "sha256=" + hmac.new(
-        secret.encode(),
-        body,
-        hashlib.sha256,
-    ).hexdigest()
+    expected = (
+        "sha256="
+        + hmac.new(
+            secret.encode(),
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+    )
     return hmac.compare_digest(expected, signature_header)
 
 
@@ -182,9 +186,7 @@ async def slack_interactions(
     return {"ok": True}
 
 
-async def _run_approve_pipeline(
-    fix_id: str, slack_user: str, response_url: str
-) -> None:
+async def _run_approve_pipeline(fix_id: str, slack_user: str, response_url: str) -> None:
     """Load Fix ORM row -> apply diff -> open PR -> record PatternMemory & Audit."""
     from agents.memory import PatternMemory
     from config.llm_router import get_llm_router
@@ -273,7 +275,11 @@ async def _run_approve_pipeline(
         metrics.hitl_decisions.labels(action="approve", channel="slack").inc()
 
         msg = f"Fix `{fix_id[:8]}` approved by @{slack_user}.\n"
-        msg += f"GitHub PR created: {pr_url}" if pr_url else "PR creation skipped (no repo/token configured)"
+        msg += (
+            f"GitHub PR created: {pr_url}"
+            if pr_url
+            else "PR creation skipped (no repo/token configured)"
+        )
         await notifier.send_simple(msg)
     except Exception as e:
         logger.error("HITL approve pipeline failed for fix %s: %s", fix_id, e, exc_info=True)
@@ -361,9 +367,12 @@ async def _verify_slack_signature(request: Request) -> bool:
         return False
 
     base_string = f"v0:{timestamp}:{body_text}"
-    expected = "v0=" + hmac.new(
-        settings.slack_signing_secret.encode(),
-        base_string.encode(),
-        hashlib.sha256,
-    ).hexdigest()
+    expected = (
+        "v0="
+        + hmac.new(
+            settings.slack_signing_secret.encode(),
+            base_string.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+    )
     return hmac.compare_digest(expected, sig_header)

@@ -25,6 +25,7 @@ Usage (Celery task, triggered by StrategyMonitor):
         failing_stats=fc,  # FailingClass from StrategyMonitor
     )
 """
+
 from __future__ import annotations
 
 import json
@@ -52,12 +53,14 @@ class StrategyGenerator:
         if self._llm:
             return self._llm
         from config.llm_router import get_llm_router
+
         return get_llm_router()
 
     def _get_pg(self):
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -91,7 +94,9 @@ class StrategyGenerator:
 
         logger.info(
             "StrategyGenerator: generating %d variants for %s (rate=%.0f%%)",
-            n_variants, error_class, getattr(failing_stats, "rejection_rate", 0) * 100,
+            n_variants,
+            error_class,
+            getattr(failing_stats, "rejection_rate", 0) * 100,
         )
 
         raw = await self._get_llm().complete(
@@ -121,17 +126,24 @@ class StrategyGenerator:
             from sqlalchemy import select
 
             from storage.models import StrategyVariant
+
             pg = self._get_pg()
             async with pg.session() as sess:
-                row = (await sess.execute(
-                    select(StrategyVariant)
-                    .where(
-                        StrategyVariant.error_class == error_class,
-                        StrategyVariant.status == "active",
+                row = (
+                    (
+                        await sess.execute(
+                            select(StrategyVariant)
+                            .where(
+                                StrategyVariant.error_class == error_class,
+                                StrategyVariant.status == "active",
+                            )
+                            .order_by(StrategyVariant.promoted_at.desc())
+                            .limit(1)
+                        )
                     )
-                    .order_by(StrategyVariant.promoted_at.desc())
-                    .limit(1)
-                )).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if row:
                     return row.prompt_template
         except Exception as e:
@@ -144,13 +156,20 @@ class StrategyGenerator:
             from sqlalchemy import select
 
             from storage.models import StrategyVariant
+
             pg = self._get_pg()
             async with pg.session() as sess:
-                rows = (await sess.execute(
-                    select(StrategyVariant)
-                    .where(StrategyVariant.error_class == error_class)
-                    .order_by(StrategyVariant.created_at.desc())
-                )).scalars().all()
+                rows = (
+                    (
+                        await sess.execute(
+                            select(StrategyVariant)
+                            .where(StrategyVariant.error_class == error_class)
+                            .order_by(StrategyVariant.created_at.desc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
                 return [
                     {
                         "id": str(r.id),
@@ -178,13 +197,15 @@ class StrategyGenerator:
         success_examples: list[str],
         n_variants: int,
     ) -> str:
-        failure_bullets = "\n".join(
-            f"  - {r}" for r in failure_history[:5]
-        ) or "  - No specific failure reasons recorded yet."
+        failure_bullets = (
+            "\n".join(f"  - {r}" for r in failure_history[:5])
+            or "  - No specific failure reasons recorded yet."
+        )
 
-        success_bullets = "\n".join(
-            f"  - {e[:200]}" for e in success_examples[:3]
-        ) or "  - No successful examples yet."
+        success_bullets = (
+            "\n".join(f"  - {e[:200]}" for e in success_examples[:3])
+            or "  - No successful examples yet."
+        )
 
         return f"""You are a meta-prompt engineer for DARA, an AI-powered software debugger.
 
@@ -246,16 +267,19 @@ OUTPUT FORMAT (strict JSON array, no markdown):
                 valid = []
                 for item in parsed[:n_variants]:
                     if isinstance(item, dict) and item.get("prompt_template"):
-                        valid.append({
-                            "variant_name": item.get("variant_name", f"{error_class}_variant"),
-                            "prompt_template": item["prompt_template"],
-                            "hypothesis": item.get("hypothesis", ""),
-                        })
+                        valid.append(
+                            {
+                                "variant_name": item.get("variant_name", f"{error_class}_variant"),
+                                "prompt_template": item["prompt_template"],
+                                "hypothesis": item.get("hypothesis", ""),
+                            }
+                        )
                 return valid
         except json.JSONDecodeError as e:
             # Try to extract JSON array from mixed response (guarded against self-recursion)
             if _allow_regex:
                 import re
+
                 match = re.search(r"\[.*\]", text, re.DOTALL)
                 if match and match.group(0).strip() != text:
                     try:
@@ -267,11 +291,10 @@ OUTPUT FORMAT (strict JSON array, no markdown):
             logger.warning("StrategyGenerator: JSON parse failed: %s", e)
         return []
 
-    async def _save_variants(
-        self, variants: list[dict], error_class: str
-    ) -> list[dict]:
+    async def _save_variants(self, variants: list[dict], error_class: str) -> list[dict]:
         """Persist generated variants to strategy_variants table as 'draft'."""
         from storage.models import StrategyVariant
+
         pg = self._get_pg()
         saved: list[dict] = []
         try:
@@ -287,15 +310,18 @@ OUTPUT FORMAT (strict JSON array, no markdown):
                         generated_by="llm",
                     )
                     sess.add(row)
-                    saved.append({
-                        "id": str(row.id),
-                        "variant_name": row.variant_name,
-                        "status": "draft",
-                        "error_class": error_class,
-                    })
+                    saved.append(
+                        {
+                            "id": str(row.id),
+                            "variant_name": row.variant_name,
+                            "status": "draft",
+                            "error_class": error_class,
+                        }
+                    )
             logger.info(
                 "StrategyGenerator: saved %d draft variants for %s",
-                len(saved), error_class,
+                len(saved),
+                error_class,
             )
         except Exception as e:
             logger.warning("StrategyGenerator._save_variants: %s", e)
@@ -307,6 +333,7 @@ OUTPUT FORMAT (strict JSON array, no markdown):
             from datetime import datetime, timedelta
 
             from sqlalchemy import text
+
             pg = self._get_pg()
             cutoff = datetime.now(UTC) - timedelta(days=14)
             sql = text("""
@@ -329,6 +356,7 @@ OUTPUT FORMAT (strict JSON array, no markdown):
         """Fetch recent accepted fix explanations to give the LLM contrast context."""
         try:
             from sqlalchemy import text
+
             pg = self._get_pg()
             sql = text("""
                 SELECT f.fix_explanation

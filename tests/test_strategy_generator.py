@@ -9,6 +9,7 @@ Covers:
   - _save_variants creates StrategyVariant rows with status='draft'
   - DB-driven router override: get_db_driven_strategy returns None when no active variant
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -32,9 +33,9 @@ def _make_failing_stats(
 
 
 class TestGenerationPrompt:
-
     def _generator(self):
         from agents.strategy_generator import StrategyGenerator
+
         return StrategyGenerator()
 
     def test_prompt_includes_error_class(self):
@@ -91,17 +92,17 @@ class TestGenerationPrompt:
 
 
 class TestVariantParsing:
-
     def _generator(self):
         from agents.strategy_generator import StrategyGenerator
+
         return StrategyGenerator()
 
     def test_parse_valid_json_array(self):
         gen = self._generator()
-        raw = '''[
+        raw = """[
             {"variant_name": "v1", "prompt_template": "Fix the null: ...", "hypothesis": "works"},
             {"variant_name": "v2", "prompt_template": "Alternative...", "hypothesis": "better"}
-        ]'''
+        ]"""
         result = gen._parse_variants(raw, "null_reference", 2)
         assert len(result) == 2
         assert result[0]["variant_name"] == "v1"
@@ -119,17 +120,16 @@ class TestVariantParsing:
 
     def test_parse_caps_at_n_variants(self):
         gen = self._generator()
-        raw = '''[
+        raw = """[
             {"variant_name": "v1", "prompt_template": "A", "hypothesis": "h"},
             {"variant_name": "v2", "prompt_template": "B", "hypothesis": "h"},
             {"variant_name": "v3", "prompt_template": "C", "hypothesis": "h"}
-        ]'''
+        ]"""
         result = gen._parse_variants(raw, "null_reference", n_variants=2)
         assert len(result) == 2
 
 
 class TestDBDrivenRouter:
-
     @pytest.mark.asyncio
     async def test_get_db_driven_returns_none_on_no_db(self):
         """
@@ -138,9 +138,8 @@ class TestDBDrivenRouter:
         In tests there is no DB, so the except clause always fires.
         """
         from agents.strategies.router import StrategyRouter
+
         prompt, name = await StrategyRouter.get_db_driven_strategy("null_reference")
         # No DB in test environment → should fall back to (None, None)
         assert prompt is None
         assert name is None
-
-

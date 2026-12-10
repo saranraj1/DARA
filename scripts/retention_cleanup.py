@@ -22,6 +22,7 @@ Environment variables:
 
 The script is idempotent and safe to run repeatedly.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -50,9 +51,7 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
 
     async with pg.session() as sess:
         # Count what we're about to delete
-        count_result = await sess.execute(
-            select(func.count()).where(Error.created_at < cutoff)
-        )
+        count_result = await sess.execute(select(func.count()).where(Error.created_at < cutoff))
         count = count_result.scalar() or 0
 
         if count == 0:
@@ -61,27 +60,25 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
 
         logger.info(
             "Retention: found %d errors older than %s (%s cutoff)",
-            count, cutoff.date(), "DRY RUN" if dry_run else "WILL DELETE",
+            count,
+            cutoff.date(),
+            "DRY RUN" if dry_run else "WILL DELETE",
         )
 
         if dry_run:
             return count
 
         # Collect IDs to delete (for Qdrant cleanup)
-        old_ids = (await sess.execute(
-            select(Error.id).where(Error.created_at < cutoff)
-        )).scalars().all()
+        old_ids = (
+            (await sess.execute(select(Error.id).where(Error.created_at < cutoff))).scalars().all()
+        )
 
         # Delete pipeline_runs first (foreign key constraint)
-        pr_del = await sess.execute(
-            delete(PipelineRun).where(PipelineRun.error_id.in_(old_ids))
-        )
+        pr_del = await sess.execute(delete(PipelineRun).where(PipelineRun.error_id.in_(old_ids)))
         logger.info("Retention: deleted %d pipeline_runs", pr_del.rowcount)
 
         # Delete errors (cascades to fixes and related tables)
-        err_del = await sess.execute(
-            delete(Error).where(Error.id.in_(old_ids))
-        )
+        err_del = await sess.execute(delete(Error).where(Error.id.in_(old_ids)))
         logger.info("Retention: deleted %d errors", err_del.rowcount)
 
     return count
@@ -98,6 +95,7 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
         from qdrant_client.models import FieldCondition, Filter, Range
 
         from config.settings import get_settings
+
         settings = get_settings()
         client = AsyncQdrantClient(url=settings.qdrant_url)
 
@@ -129,7 +127,9 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
 
         logger.info(
             "Retention[Qdrant]: found %d vectors older than %s (%s)",
-            count, cutoff.date(), "DRY RUN" if dry_run else "WILL DELETE",
+            count,
+            cutoff.date(),
+            "DRY RUN" if dry_run else "WILL DELETE",
         )
 
         if dry_run:
@@ -150,7 +150,7 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
 
 async def main(days: int, dry_run: bool) -> int:
     cutoff = datetime.now(UTC) - timedelta(days=days)
-    mode   = "DRY RUN" if dry_run else "LIVE"
+    mode = "DRY RUN" if dry_run else "LIVE"
 
     logger.info("=" * 60)
     logger.info("DARA Retention Cleanup  [%s]", mode)
@@ -160,13 +160,14 @@ async def main(days: int, dry_run: bool) -> int:
     try:
         from config.settings import get_settings
         from storage.postgres import PostgresClient
+
         pg = PostgresClient(get_settings().postgres_url)
     except Exception as e:
         logger.error("Cannot connect to Postgres: %s", e)
         return 1
 
-    pg_deleted  = await purge_old_errors(pg, cutoff, dry_run)
-    qd_deleted  = await purge_qdrant_vectors(cutoff, dry_run)
+    pg_deleted = await purge_old_errors(pg, cutoff, dry_run)
+    qd_deleted = await purge_qdrant_vectors(cutoff, dry_run)
 
     await pg.close()
 

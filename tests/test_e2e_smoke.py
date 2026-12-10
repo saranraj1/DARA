@@ -19,6 +19,7 @@ What this tests:
 Run with:
   pytest tests/test_e2e_smoke.py -v
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -29,6 +30,7 @@ import pytest
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
+
 
 def _root_cause(confidence=0.87, strategy="llm_single_file"):
     rc = MagicMock()
@@ -76,19 +78,21 @@ def _make_orch():
     llm = MagicMock()
 
     # Async methods
-    pg.get_error = AsyncMock(return_value=MagicMock(
-        id="00000000-0000-0000-0000-000000000001",
-        error_class="null_reference",
-        message="NullPointerException",
-        stack_trace="at app.py:42",
-        file_path="app.py",
-        line_number=42,
-        service="orders-svc",
-        severity="P2",
-        commit_sha="abc123",
-        branch="main",
-        trace_id="trace-001",
-    ))
+    pg.get_error = AsyncMock(
+        return_value=MagicMock(
+            id="00000000-0000-0000-0000-000000000001",
+            error_class="null_reference",
+            message="NullPointerException",
+            stack_trace="at app.py:42",
+            file_path="app.py",
+            line_number=42,
+            service="orders-svc",
+            severity="P2",
+            commit_sha="abc123",
+            branch="main",
+            trace_id="trace-001",
+        )
+    )
     pg.update_error_status = AsyncMock()
     pg.save_fix = AsyncMock(return_value="fix-uuid-001")
     pg.update_fix_outcome = AsyncMock()
@@ -100,6 +104,8 @@ def _make_orch():
         patch("agents.orchestrator.ContextBuilder"),
         patch("agents.orchestrator.ContextRetriever"),
         patch("agents.orchestrator.get_qdrant"),
+        patch("agents.orchestrator.get_neo4j"),
+        patch("agents.orchestrator.BlastRadiusAnalyzer"),
         patch("agents.orchestrator.SlackNotifier"),
         patch("agents.orchestrator.GitHubPRCreator"),
         patch("agents.orchestrator.DebuggerAgent"),
@@ -110,25 +116,40 @@ def _make_orch():
     ):
         orch = Orchestrator(postgres=pg, redis=redis, llm_router=llm, repo_path=".")
 
+    orch._blast = MagicMock()
+    orch._blast.analyze = AsyncMock(
+        return_value=MagicMock(
+            risk_level="low",
+            downstream_count=0,
+            shared_api_contracts=[],
+            warning_message="",
+            summary=lambda: "blast=low",
+        )
+    )
+
     orch._pg = pg
     orch._redis = redis
     orch._slack = MagicMock()
     orch._slack.notify_fix_ready = AsyncMock(return_value=True)
     orch._slack.notify_escalation = AsyncMock(return_value=True)
     orch._github = MagicMock()
-    orch._github.create_pr = AsyncMock(return_value={"pr_url": "https://github.com/org/repo/pull/1", "pr_number": 1})
+    orch._github.create_pr = AsyncMock(
+        return_value={"pr_url": "https://github.com/org/repo/pull/1", "pr_number": 1}
+    )
     orch._memory = MagicMock()
     orch._memory.find_template = AsyncMock(return_value=None)  # no template hit by default
     orch._memory.record_success = AsyncMock()
     orch._memory.record_failure = AsyncMock()
     orch._builder = MagicMock()
-    orch._builder.build = AsyncMock(return_value=MagicMock(
-        error_id="00000000-0000-0000-0000-000000000001",
-        erroring_file="app.py",
-        erroring_function="get_user",
-        erroring_code="def get_user(uid): return db.find(uid).name",
-        summary=lambda: "bundle-summary",
-    ))
+    orch._builder.build = AsyncMock(
+        return_value=MagicMock(
+            error_id="00000000-0000-0000-0000-000000000001",
+            erroring_file="app.py",
+            erroring_function="get_user",
+            erroring_code="def get_user(uid): return db.find(uid).name",
+            summary=lambda: "bundle-summary",
+        )
+    )
     orch._debugger = MagicMock()
     orch._fixer = MagicMock()
     orch._reviewer = MagicMock()
@@ -140,9 +161,11 @@ def _make_orch():
 # 1. PipelineResult structure
 # ---------------------------------------------------------------------------
 
+
 class TestPipelineResultStructure:
     def test_dataclass_fields(self):
         from agents.orchestrator import PipelineResult
+
         r = PipelineResult(error_id="x", status="started")
         assert r.error_id == "x"
         assert r.status == "started"
@@ -153,6 +176,7 @@ class TestPipelineResultStructure:
 
     def test_stage_reached_defaults_to_start(self):
         from agents.orchestrator import PipelineResult
+
         r = PipelineResult(error_id="y", status="fixed")
         assert r.stage_reached == "start"
 
@@ -160,6 +184,7 @@ class TestPipelineResultStructure:
 # ---------------------------------------------------------------------------
 # 2. Happy path (full pipeline)
 # ---------------------------------------------------------------------------
+
 
 class TestHappyPath:
     @pytest.mark.asyncio
@@ -179,14 +204,16 @@ class TestHappyPath:
     @pytest.mark.asyncio
     async def test_auto_approve_creates_pr_with_auto_prefix(self):
         orch = _make_orch()
-        orch._pg.get_repo_policy = AsyncMock(return_value={
-            "service_name": "orders-svc",
-            "repo_full_name": "acme-corp/orders-svc",
-            "default_branch": "main",
-            "repair_mode": "auto_merge",
-            "auto_merge_min_confidence": 0.85,
-            "require_repro_test": False,
-        })
+        orch._pg.get_repo_policy = AsyncMock(
+            return_value={
+                "service_name": "orders-svc",
+                "repo_full_name": "acme-corp/orders-svc",
+                "default_branch": "main",
+                "repair_mode": "auto_merge",
+                "auto_merge_min_confidence": 0.85,
+                "require_repro_test": False,
+            }
+        )
         orch._debugger.analyze = AsyncMock(return_value=_root_cause(0.92))
         fix = _fix(0.92, "low")
         orch._fixer.generate = AsyncMock(return_value=fix)
@@ -201,8 +228,7 @@ class TestHappyPath:
         all_calls = orch._github.create_pr.call_args_list
         assert len(all_calls) == 1
         auto_calls = [
-            c for c in all_calls
-            if "[AUTO-APPROVED]" in (c[1].get("fix_explanation") or "")
+            c for c in all_calls if "[AUTO-APPROVED]" in (c[1].get("fix_explanation") or "")
         ]
         assert len(auto_calls) == 1, "Expected exactly 1 [AUTO-APPROVED] PR"
         assert all_calls[0][1].get("draft") is False
@@ -241,6 +267,7 @@ class TestHappyPath:
 # 3. Escalation gate
 # ---------------------------------------------------------------------------
 
+
 class TestEscalationGate:
     @pytest.mark.asyncio
     async def test_low_confidence_escalates(self):
@@ -265,15 +292,18 @@ class TestEscalationGate:
 # 4. Template-hit fast path
 # ---------------------------------------------------------------------------
 
+
 class TestTemplateFastPath:
     @pytest.mark.asyncio
     async def test_template_hit_returns_immediately(self):
         orch = _make_orch()
-        orch._memory.find_template = AsyncMock(return_value={
-            "template_id": "tmpl-001",
-            "fix_template": "add null guard",
-            "success_rate": 0.92,
-        })
+        orch._memory.find_template = AsyncMock(
+            return_value={
+                "template_id": "tmpl-001",
+                "fix_template": "add null guard",
+                "success_rate": 0.92,
+            }
+        )
 
         result = await orch.run("00000000-0000-0000-0000-000000000001")
 
@@ -288,10 +318,12 @@ class TestTemplateFastPath:
     async def test_low_success_rate_template_does_not_fast_path(self):
         """Template with rate < 0.85 must NOT trigger fast path."""
         orch = _make_orch()
-        orch._memory.find_template = AsyncMock(return_value={
-            "template_id": "tmpl-002",
-            "success_rate": 0.70,  # below threshold
-        })
+        orch._memory.find_template = AsyncMock(
+            return_value={
+                "template_id": "tmpl-002",
+                "success_rate": 0.70,  # below threshold
+            }
+        )
         orch._debugger.analyze = AsyncMock(return_value=_root_cause(0.87))
         orch._fixer.generate = AsyncMock(return_value=_fix())
         orch._validator.validate = AsyncMock(return_value=_validation(True))
@@ -305,15 +337,18 @@ class TestTemplateFastPath:
 # 5. Validation gate
 # ---------------------------------------------------------------------------
 
+
 class TestValidationGate:
     @pytest.mark.asyncio
     async def test_failed_validation_forces_rejection(self):
         orch = _make_orch()
         orch._debugger.analyze = AsyncMock(return_value=_root_cause(0.90))
         orch._fixer.generate = AsyncMock(return_value=_fix())
-        orch._validator.validate = AsyncMock(return_value=_validation(
-            passed=False, issues=["S501: eval() used", "E901: SyntaxError"]
-        ))
+        orch._validator.validate = AsyncMock(
+            return_value=_validation(
+                passed=False, issues=["S501: eval() used", "E901: SyntaxError"]
+            )
+        )
         orch._reviewer.review = AsyncMock(return_value=_review("approve"))
 
         result = await orch.run("00000000-0000-0000-0000-000000000001")
@@ -341,6 +376,7 @@ class TestValidationGate:
 # 6. Error-not-found guard
 # ---------------------------------------------------------------------------
 
+
 class TestErrorNotFound:
     @pytest.mark.asyncio
     async def test_missing_error_returns_error_not_found(self):
@@ -353,6 +389,7 @@ class TestErrorNotFound:
 # ---------------------------------------------------------------------------
 # 7. SEV-6: _resolve_github_repo security
 # ---------------------------------------------------------------------------
+
 
 class TestResolveGithubRepo:
     def _orch(self):
@@ -396,20 +433,28 @@ class TestResolveGithubRepo:
 # 8. StrategyRouter smoke
 # ---------------------------------------------------------------------------
 
+
 class TestStrategyRouterSmoke:
     def test_all_8_error_classes_resolve(self):
         from agents.strategies.router import StrategyRouter
 
         classes = [
-            "null_reference", "type_mismatch", "network_timeout",
-            "database_error", "authentication", "resource_leak",
-            "concurrency", "logic_error",
+            "null_reference",
+            "type_mismatch",
+            "network_timeout",
+            "database_error",
+            "authentication",
+            "resource_leak",
+            "concurrency",
+            "logic_error",
         ]
         for ec in classes:
             strategy = StrategyRouter.get_strategy(ec)
             assert strategy is not None
             prompt = strategy.generate_fix_prompt(
-                MagicMock(erroring_code="def f(): pass", erroring_file="a.py", erroring_function="f"),
+                MagicMock(
+                    erroring_code="def f(): pass", erroring_file="a.py", erroring_function="f"
+                ),
                 MagicMock(root_cause="bug", suggested_strategy="llm", confidence=0.8),
                 {"error_class": ec, "service": "svc", "message": "err"},
             )
@@ -417,6 +462,7 @@ class TestStrategyRouterSmoke:
 
     def test_unknown_class_falls_back_to_logic_error(self):
         from agents.strategies.router import LogicErrorStrategy, StrategyRouter
+
         strategy = StrategyRouter.get_strategy("totally_unknown_error")
         assert isinstance(strategy, LogicErrorStrategy)
 
@@ -433,6 +479,7 @@ class TestStrategyRouterSmoke:
 # ---------------------------------------------------------------------------
 # 9. _schedule_consolidation doesn't crash in sync context
 # ---------------------------------------------------------------------------
+
 
 class TestScheduleConsolidation:
     def test_schedule_consolidation_in_sync_context(self):

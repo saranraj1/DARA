@@ -6,6 +6,7 @@ GET  /api/v1/auth/me      — decode access token, return user info
 POST /api/v1/auth/logout  — revoke token jti in Redis
 POST /api/v1/auth/refresh — issue fresh access + refresh tokens from valid refresh token
 """
+
 from __future__ import annotations
 
 import hmac

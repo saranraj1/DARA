@@ -30,6 +30,7 @@ Decisions:
   ~ All stages are try/excepted — partial results returned on failure
   ~ Redis tracks pipeline progress for real-time status
 """
+
 from __future__ import annotations
 
 import logging
@@ -59,7 +60,7 @@ from validation.security_auditor import SecurityAuditResult
 
 logger = logging.getLogger(__name__)
 
-MAX_SECURITY_RETRIES = 2   # max FixerAgent reruns on security rejection
+MAX_SECURITY_RETRIES = 2  # max FixerAgent reruns on security rejection
 
 
 @dataclass
@@ -136,6 +137,10 @@ class Orchestrator:
             logger.error("Orchestrator fatal error for %s: %s", error_id, e, exc_info=True)
             result.status = "failed"
             result.failure_reason = str(e)
+            try:
+                await self._pg.update_error_status(error_id, "failed")
+            except Exception:
+                pass
             await self._set_state(error_id, "failed")
             metrics.pipelines_total.labels(status="failed").inc()
             metrics.pipeline_duration.observe(time.perf_counter() - _t0)
@@ -157,7 +162,9 @@ class Orchestrator:
                 error_message=result.failure_reason,
             )
         except Exception as err:
-            logger.warning("Failed to persist pipeline run metrics for %s: %s", result.error_id, err)
+            logger.warning(
+                "Failed to persist pipeline run metrics for %s: %s", result.error_id, err
+            )
 
     # ──────────────────────────────────────────────────────────────────────────
     # Core pipeline
@@ -172,11 +179,16 @@ class Orchestrator:
             result.status = "error_not_found"
             return result
         error = {
-            "id": str(error_row.id), "error_class": error_row.error_class,
-            "message": error_row.message, "stack_trace": error_row.stack_trace,
-            "file_path": error_row.file_path, "line_number": error_row.line_number,
-            "service": error_row.service, "severity": error_row.severity,
-            "commit_sha": error_row.commit_sha, "branch": error_row.branch,
+            "id": str(error_row.id),
+            "error_class": error_row.error_class,
+            "message": error_row.message,
+            "stack_trace": error_row.stack_trace,
+            "file_path": error_row.file_path,
+            "line_number": error_row.line_number,
+            "service": error_row.service,
+            "severity": error_row.severity,
+            "commit_sha": error_row.commit_sha,
+            "branch": error_row.branch,
             "trace_id": error_row.trace_id,
         }
         result.stage_reached = "loaded"
@@ -204,8 +216,11 @@ class Orchestrator:
                 result.stages_completed.append("template_hit")
                 await self._pg.update_error_status(error_id, "fixed")
                 await self._memory.record_success(
-                    error=error, fix=None, root_cause=None,
-                    outcome="template_hit", fix_id=template.get("template_id", ""),
+                    error=error,
+                    fix=None,
+                    root_cause=None,
+                    outcome="template_hit",
+                    fix_id=template.get("template_id", ""),
                 )
                 result.status = "template_hit"
                 result.stage_reached = "template"
@@ -246,29 +261,50 @@ class Orchestrator:
                     ) as wt_dir:
                         self._set_active_repo_path(str(wt_dir))
                         return await self._run_post_template_stages(
-                            result=result, error=error, error_id=error_id,
-                            policy=policy, repair_mode=repair_mode,
+                            result=result,
+                            error=error,
+                            error_id=error_id,
+                            policy=policy,
+                            repair_mode=repair_mode,
                         )
                 except Exception as wt_err:
-                    logger.warning("Worktree checkout failed for %s (%s); falling back to %s", explicit_repo, wt_err, orig_repo_path)
+                    logger.warning(
+                        "Worktree checkout failed for %s (%s); falling back to %s",
+                        explicit_repo,
+                        wt_err,
+                        orig_repo_path,
+                    )
                 finally:
-                    workspace_mgr._fallback_local = Path(orig_repo_path).resolve() if orig_repo_path else None
+                    workspace_mgr._fallback_local = (
+                        Path(orig_repo_path).resolve() if orig_repo_path else None
+                    )
                     self._set_active_repo_path(orig_repo_path)
 
         return await self._run_post_template_stages(
-            result=result, error=error, error_id=error_id,
-            policy=policy, repair_mode=repair_mode,
+            result=result,
+            error=error,
+            error_id=error_id,
+            policy=policy,
+            repair_mode=repair_mode,
         )
 
     def _set_active_repo_path(self, repo_path: str) -> None:
         """Update active repository path across context, blast-radius, and sandbox helpers."""
         self._repo_path = repo_path
         if hasattr(self._builder, "_repo_path"):
-            self._builder._repo_path = Path(repo_path) if isinstance(getattr(self._builder, "_repo_path", None), Path) else repo_path
-        if hasattr(self._validator, "_sandbox") and hasattr(self._validator._sandbox, "_repo_path"):
-            self._validator._sandbox._repo_path = repo_path
-            if hasattr(self._validator._sandbox, "_runner") and hasattr(self._validator._sandbox._runner, "_repo_path"):
-                self._validator._sandbox._runner._repo_path = repo_path
+            self._builder._repo_path = (
+                Path(repo_path)
+                if isinstance(getattr(self._builder, "_repo_path", None), Path)
+                else repo_path
+            )
+        sandbox = getattr(self._validator, "_sandbox", None)
+        if sandbox is not None:
+            if hasattr(sandbox, "repo_path"):
+                sandbox.repo_path = Path(repo_path).resolve()
+            if hasattr(sandbox, "_repo_path"):
+                sandbox._repo_path = repo_path
+            if hasattr(sandbox, "_runner") and hasattr(sandbox._runner, "_repo_path"):
+                sandbox._runner._repo_path = repo_path
         if hasattr(self._blast, "_repo_path"):
             self._blast._repo_path = repo_path
 
@@ -297,7 +333,8 @@ class Orchestrator:
         await self._set_state(error_id, "analyzing")
         logger.info(
             "Root cause: confidence=%.2f strategy=%s",
-            root_cause.confidence, root_cause.suggested_strategy,
+            root_cause.confidence,
+            root_cause.suggested_strategy,
         )
 
         # ── Stage 5: Escalation gate ───────────────────────────────────────
@@ -309,8 +346,10 @@ class Orchestrator:
             result.stages_completed.append("escalated")
             await self._pg.update_error_status(error_id, "escalated")
             await self._slack.notify_escalation(
-                error_id=error_id, error_class=error["error_class"],
-                service=error.get("service"), reason=root_cause.root_cause[:300],
+                error_id=error_id,
+                error_class=error["error_class"],
+                service=error.get("service"),
+                reason=root_cause.root_cause[:300],
             )
             result.status = "escalated"
             result.stage_reached = "escalated"
@@ -338,7 +377,8 @@ class Orchestrator:
                 "Orchestrator: CRITICAL blast radius for error=%s — escalating", error_id
             )
             await self._slack.notify_escalation(
-                error_id=error_id, error_class=error["error_class"],
+                error_id=error_id,
+                error_class=error["error_class"],
                 service=error.get("service"),
                 reason=(
                     f"Critical blast radius: {blast_report.warning_message}. "
@@ -352,16 +392,21 @@ class Orchestrator:
         # ── Stage 7: Sandbox validation ────────────────────────────────────
         tmp_fix_id = f"{error_id[:8]}-prelim"
         repro_snippets = [
-            t for t in (getattr(fix, "suggested_tests", None) or [])
+            t
+            for t in (getattr(fix, "suggested_tests", None) or [])
             if isinstance(t, str) and "def test_" in t
         ]
         repro_test_code = "\n\n".join(repro_snippets) if repro_snippets else None
+        repo_language = (policy or {}).get("language", "python")
+        repo_test_cmd = (policy or {}).get("test_command")
         validation = await self._validator.validate(
             fix=fix,
             fix_id=tmp_fix_id,
             bundle=bundle,
             error=error,
             repro_test_code=repro_test_code,
+            language=repo_language,
+            test_command=repo_test_cmd,
         )
         result.validation = validation
         result.sandbox_iterations = validation.sandbox_iterations
@@ -369,23 +414,29 @@ class Orchestrator:
         result.stages_completed.append("validating")
         await self._set_state(error_id, "validating")
         logger.info(
-            "Validation: passed=%s sandbox_passed=%s sandbox_iter=%d "
-            "issues=%d duration=%dms",
-            validation.passed, validation.sandbox_passed,
+            "Validation: passed=%s sandbox_passed=%s sandbox_iter=%d issues=%d duration=%dms",
+            validation.passed,
+            validation.sandbox_passed,
             validation.sandbox_iterations,
-            len(validation.blocking_issues), validation.total_duration_ms,
+            len(validation.blocking_issues),
+            validation.total_duration_ms,
         )
 
         # Use refined fix if sandbox iterated to one
         if validation.final_fix is not None and validation.final_fix is not fix:
-            logger.info("Orchestrator: using sandbox-refined fix (iteration=%d)",
-                        validation.sandbox_iterations)
+            logger.info(
+                "Orchestrator: using sandbox-refined fix (iteration=%d)",
+                validation.sandbox_iterations,
+            )
             fix = validation.final_fix
             result.fix = fix
 
         # ── Stage 8: ReviewerAgent + Security retry loop ───────────────────
         fix, review, security_retries = await self._review_with_security_retry(
-            fix=fix, root_cause=root_cause, error=error, bundle=bundle,
+            fix=fix,
+            root_cause=root_cause,
+            error=error,
+            bundle=bundle,
         )
         result.review = review
         result.security_retries = security_retries
@@ -404,13 +455,15 @@ class Orchestrator:
                 metrics.fixes_reviewed.labels(recommendation="reject").inc()
                 logger.error(
                     "Orchestrator: fix SECURITY BLOCKED after %d retries for error=%s",
-                    security_retries, error_id,
+                    security_retries,
+                    error_id,
                 )
                 await self._slack.notify_escalation(
-                    error_id=error_id, error_class=error["error_class"],
+                    error_id=error_id,
+                    error_class=error["error_class"],
                     service=error.get("service"),
                     reason=f"Security audit blocked fix after {security_retries} retries: "
-                           f"{review.rejection_reason}",
+                    f"{review.rejection_reason}",
                 )
                 result.status = "security_blocked"
                 result.stage_reached = "security_blocked"
@@ -437,25 +490,33 @@ class Orchestrator:
 
         logger.info(
             "Review: score=%.2f rec=%s security_retries=%d",
-            review.quality_score, review.overall_recommendation, security_retries,
+            review.quality_score,
+            review.overall_recommendation,
+            security_retries,
         )
         metrics.fixes_reviewed.labels(recommendation=review.overall_recommendation).inc()
 
         # ── Stage 9: Persist fix ───────────────────────────────────────────
-        fix_id = await self._pg.save_fix({
-            "error_id": error_id,
-            "patch_content": "\n\n---\n\n".join(p.unified_diff for p in fix.patches),
-            "files_changed": [p.file_path for p in fix.patches],
-            "lines_changed": fix.total_lines_changed,
-            "confidence": fix.confidence_retained,
-            "strategy": fix.strategy,
-            "fix_explanation": fix.fix_explanation,
-        })
+        fix_id = await self._pg.save_fix(
+            {
+                "error_id": error_id,
+                "patch_content": "\n\n---\n\n".join(p.unified_diff for p in fix.patches),
+                "files_changed": [p.file_path for p in fix.patches],
+                "lines_changed": fix.total_lines_changed,
+                "confidence": fix.confidence_retained,
+                "strategy": fix.strategy,
+                "fix_explanation": fix.fix_explanation,
+            }
+        )
         result.fix_id = fix_id
         result.stages_completed.append("persisted")
 
         # ── Stage 10: Policy & Auto-approve gate ───────────────────────────
-        min_conf = float((policy or {}).get("auto_merge_min_confidence", self._settings.auto_merge_confidence_threshold))
+        min_conf = float(
+            (policy or {}).get(
+                "auto_merge_min_confidence", self._settings.auto_merge_confidence_threshold
+            )
+        )
         require_repro = bool((policy or {}).get("require_repro_test", False))
         repro_ok = (not require_repro) or bool(getattr(validation, "repro_verified", False))
 
@@ -471,8 +532,10 @@ class Orchestrator:
             and repro_ok
         )
 
-        test_dict = validation.test_results.as_dict() if hasattr(validation.test_results, "as_dict") else (
-            validation.as_dict().get("tests", {}) if hasattr(validation, "as_dict") else {}
+        test_dict = (
+            validation.test_results.as_dict()
+            if hasattr(validation.test_results, "as_dict")
+            else (validation.as_dict().get("tests", {}) if hasattr(validation, "as_dict") else {})
         )
         semgrep_dict = {
             "findings": result.security_findings,
@@ -494,8 +557,12 @@ class Orchestrator:
         verification_summary = {
             "used_docker": getattr(validation, "sandbox_used_docker", False),
             "repro_verified": getattr(validation, "repro_verified", False),
-            "tests_passed": getattr(validation.test_results, "tests_passed", 0) if validation.test_results else 0,
-            "test_count": getattr(validation.test_results, "test_count", 0) if validation.test_results else 0,
+            "tests_passed": getattr(validation.test_results, "tests_passed", 0)
+            if validation.test_results
+            else 0,
+            "test_count": getattr(validation.test_results, "test_count", 0)
+            if validation.test_results
+            else 0,
             "blast_risk": result.blast_risk,
         }
 
@@ -517,7 +584,10 @@ class Orchestrator:
                     repo_full_name=repo_full_name,
                     fix_id=fix_id,
                     error_class=error["error_class"],
-                    patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff} for p in fix.patches],
+                    patches=[
+                        {"file_path": p.file_path, "unified_diff": p.unified_diff}
+                        for p in fix.patches
+                    ],
                     fix_explanation=f"[AUTO-APPROVED] {fix.fix_explanation}",
                     draft=False,
                     verification_summary=verification_summary,
@@ -551,9 +621,12 @@ class Orchestrator:
 
         # ── Stage 11: Slack notification ───────────────────────────────────
         slack_sent = await self._slack.notify_fix_ready(
-            error_id=error_id, fix_id=fix_id,
-            error_class=error["error_class"], message=error["message"],
-            service=error.get("service"), confidence=fix.confidence_retained,
+            error_id=error_id,
+            fix_id=fix_id,
+            error_class=error["error_class"],
+            message=error["message"],
+            service=error.get("service"),
+            confidence=fix.confidence_retained,
             recommendation=review.overall_recommendation,
             quality_score=review.quality_score,
             files_changed=[p.file_path for p in fix.patches],
@@ -561,13 +634,10 @@ class Orchestrator:
         result.slack_sent = slack_sent
 
         # ── Stage 12: GitHub Draft/Review PR (only if not already created in Stage 10) ─
-        should_create_pr = (
-            not pr_created
-            and (
-                (review.overall_recommendation in ("approve", "approve_with_comments"))
-                if self._settings.enable_reviewer_gate
-                else True
-            )
+        should_create_pr = not pr_created and (
+            (review.overall_recommendation in ("approve", "approve_with_comments"))
+            if self._settings.enable_reviewer_gate
+            else True
         )
         if should_create_pr:
             try:
@@ -575,7 +645,10 @@ class Orchestrator:
                     repo_full_name=repo_full_name,
                     fix_id=fix_id,
                     error_class=error["error_class"],
-                    patches=[{"file_path": p.file_path, "unified_diff": p.unified_diff} for p in fix.patches],
+                    patches=[
+                        {"file_path": p.file_path, "unified_diff": p.unified_diff}
+                        for p in fix.patches
+                    ],
                     fix_explanation=fix.fix_explanation,
                     draft=(repair_mode == "draft_only"),
                     verification_summary=verification_summary,
@@ -625,13 +698,15 @@ class Orchestrator:
             if attempt == MAX_SECURITY_RETRIES:
                 logger.warning(
                     "Orchestrator: security retry limit (%d) reached for error=%s",
-                    MAX_SECURITY_RETRIES, error.get("id", "?"),
+                    MAX_SECURITY_RETRIES,
+                    error.get("id", "?"),
                 )
                 return current_fix, review, attempt
 
             logger.info(
                 "Orchestrator: security retry %d/%d — regenerating fix with constraints",
-                attempt + 1, MAX_SECURITY_RETRIES,
+                attempt + 1,
+                MAX_SECURITY_RETRIES,
             )
             constrained_error = self._inject_security_constraints(error, audit)
             try:
@@ -649,8 +724,7 @@ class Orchestrator:
         The FixerAgent uses error['message'] in its prompt template.
         """
         constraints = "\n".join(
-            f"  - MUST NOT use {f.rule_id} ({f.message})"
-            for f in audit.high_findings[:5]
+            f"  - MUST NOT use {f.rule_id} ({f.message})" for f in audit.high_findings[:5]
         )
         augmented = dict(error)
         augmented["security_constraints"] = (
@@ -669,9 +743,12 @@ class Orchestrator:
             return str(policy["repo_full_name"]).strip()
 
         import re
+
         raw_known = getattr(self._settings, "known_repos_map", None)
-        known_val = raw_known if isinstance(raw_known, dict) else getattr(
-            self._settings, "known_github_repos", None
+        known_val = (
+            raw_known
+            if isinstance(raw_known, dict)
+            else getattr(self._settings, "known_github_repos", None)
         )
         known: dict[str, str] = known_val if isinstance(known_val, dict) else {}
         if service_name in known:

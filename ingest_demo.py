@@ -1,6 +1,6 @@
-import urllib.request
 import json
 import time
+import urllib.request
 
 BASE = "http://localhost:8000/api/v1/errors/ingest"
 
@@ -61,8 +61,8 @@ print(SEP)
 
 for i, err in enumerate(ERRORS, 1):
     label = err["error_class"]
-    svc   = err["service"]
-    msg   = err["message"][:58]
+    svc = err["service"]
+    msg = err["message"][:58]
     print("\n  [" + str(i) + "/3]  " + label + "  ->  " + svc)
     print("         " + msg + "...")
 
@@ -76,9 +76,9 @@ for i, err in enumerate(ERRORS, 1):
     try:
         res = urllib.request.urlopen(req, timeout=15)
         r = json.loads(res.read())
-        eid    = str(r.get("id", "?"))
+        eid = str(r.get("id", "?"))
         status = str(r.get("status", "?"))
-        dedup  = str(r.get("deduplicated", False))
+        dedup = str(r.get("deduplicated", False))
         print("         error_id : " + eid)
         print("         status   : " + status + "  |  deduped: " + dedup)
     except urllib.error.HTTPError as e:

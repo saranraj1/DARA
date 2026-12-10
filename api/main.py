@@ -3,6 +3,7 @@ DARA — FastAPI Application
 Main entry point: initializes app, registers all routers,
 sets up middleware, and wires up OpenTelemetry + Prometheus.
 """
+
 from __future__ import annotations
 
 import logging
@@ -128,7 +129,7 @@ Instrumentator(
 # ── Routers ───────────────────────────────────────────────────
 _auth_deps = [Depends(verify_token)]
 app.include_router(health.router, tags=["Health"])
-app.include_router(auth.router, tags=["Auth"])   # public login / refresh / logout
+app.include_router(auth.router, tags=["Auth"])  # public login / refresh / logout
 app.include_router(errors.router, prefix="/api/v1", tags=["Errors"], dependencies=_auth_deps)
 app.include_router(fixes.router, prefix="/api/v1", tags=["Fixes"], dependencies=_auth_deps)
 app.include_router(webhooks.router, prefix="/api/v1", tags=["Webhooks"])  # HMAC-verified
@@ -138,7 +139,6 @@ app.include_router(admin.router, tags=["Admin"], dependencies=_auth_deps)
 app.include_router(events.router, prefix="/api/v1", tags=["Events"], dependencies=_auth_deps)
 # RLHF feedback webhook (GitHub PR lifecycle events, HMAC-verified)
 app.include_router(github_webhook_router, tags=["RLHF Feedback"])
-
 
 
 # ── Global exception handler ─────────────────────────────────

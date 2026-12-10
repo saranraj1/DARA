@@ -22,6 +22,7 @@ Or run separately (preferred for production):
   celery -A workers.main beat --loglevel=info
   celery -A workers.main worker --loglevel=info
 """
+
 from __future__ import annotations
 
 import logging
@@ -36,9 +37,7 @@ logger = logging.getLogger(__name__)
 # ── Beat schedule ─────────────────────────────────────────────
 
 celery_app.conf.beat_schedule = {
-
     # ── Phase 1/2: Operational maintenance ────────────────────
-
     # Re-index current repo every night at 2AM
     "nightly-repo-reindex": {
         "task": "workers.tasks.index_repository",
@@ -64,13 +63,11 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(hour=3, minute=0, day_of_week="sunday"),
         "options": {"queue": "dara:maintenance"},
     },
-
     # ── Phase 3: Reflexive memory ──────────────────────────────
-
     # Strategy monitor: scan all error classes for failure rate > 40%
     "strategy-monitor-scan": {
         "task": "workers.tasks.strategy_monitor_scan",
-        "schedule": crontab(minute=0),          # every hour
+        "schedule": crontab(minute=0),  # every hour
         "options": {"queue": "dara:maintenance"},
     },
     # Strategy evaluator: A/B test all pending variants, promote winners
@@ -82,7 +79,7 @@ celery_app.conf.beat_schedule = {
     # Anomaly detection: Z-score scan on TimescaleDB metrics
     "run-anomaly-detection": {
         "task": "workers.tasks.run_anomaly_detection",
-        "schedule": 120.0,                      # every 2 minutes (seconds float)
+        "schedule": 120.0,  # every 2 minutes (seconds float)
         "options": {"queue": "dara:maintenance"},
     },
     # Fine-tuning data export: curated triples → MinIO (Sunday 1AM)

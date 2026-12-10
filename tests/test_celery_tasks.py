@@ -11,6 +11,7 @@ Tests are 100% offline:
 
 Target: bring workers/tasks.py from 22% → ≥ 80%
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +23,10 @@ import pytest
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _make_pipeline_result(**overrides):
     """Build a minimal PipelineResult-like object."""
+
     class _RC:
         confidence = 0.87
         suggested_strategy = "llm_single_file"
@@ -54,6 +57,7 @@ def _make_pipeline_result(**overrides):
 # ---------------------------------------------------------------------------
 # Test: _run() helper
 # ---------------------------------------------------------------------------
+
 
 class TestRunHelper:
     def test_run_completes_coroutine(self):
@@ -87,8 +91,8 @@ class TestRunHelper:
 # Test: analyze_error task
 # ---------------------------------------------------------------------------
 
-class TestAnalyzeErrorTask:
 
+class TestAnalyzeErrorTask:
     def _mock_analyze(self, result=None):
         res = result or _make_pipeline_result()
         mock_orch = MagicMock()
@@ -100,14 +104,24 @@ class TestAnalyzeErrorTask:
         """analyze_error returns dict on success."""
         from workers.tasks import analyze_error
 
-        expected = {"status": "fixed", "error_id": "err-001", "fix_id": "fix-001",
-                    "stage_reached": "fixed", "pr_url": None, "slack_sent": False,
-                    "failure_reason": None, "confidence": 0.87,
-                    "strategy": "llm_single_file", "recommendation": "approve",
-                    "quality_score": 0.91, "validation_passed": True}
+        expected = {
+            "status": "fixed",
+            "error_id": "err-001",
+            "fix_id": "fix-001",
+            "stage_reached": "fixed",
+            "pr_url": None,
+            "slack_sent": False,
+            "failure_reason": None,
+            "confidence": 0.87,
+            "strategy": "llm_single_file",
+            "recommendation": "approve",
+            "quality_score": 0.91,
+            "validation_passed": True,
+        }
 
         async def _fake_analyze(error_id):
             return expected
+
         mock_analyze.side_effect = _fake_analyze
 
         result = analyze_error.apply(args=["err-001"]).get()
@@ -120,10 +134,21 @@ class TestAnalyzeErrorTask:
         from workers.tasks import analyze_error
 
         async def _fake(error_id):
-            return {"status": "escalated", "error_id": error_id, "fix_id": None,
-                    "stage_reached": "escalated", "pr_url": None, "slack_sent": False,
-                    "failure_reason": None, "confidence": None, "strategy": None,
-                    "recommendation": None, "quality_score": None, "validation_passed": None}
+            return {
+                "status": "escalated",
+                "error_id": error_id,
+                "fix_id": None,
+                "stage_reached": "escalated",
+                "pr_url": None,
+                "slack_sent": False,
+                "failure_reason": None,
+                "confidence": None,
+                "strategy": None,
+                "recommendation": None,
+                "quality_score": None,
+                "validation_passed": None,
+            }
+
         mock_analyze.side_effect = _fake
 
         result = analyze_error.apply(args=["err-escalated"]).get()
@@ -142,6 +167,7 @@ class TestAnalyzeErrorTask:
         async def _boom(error_id):
             call_count[0] += 1
             raise RuntimeError("DB down")
+
         mock_analyze.side_effect = _boom
 
         # eager mode: max_retries=3 but throws Retry immediately
@@ -153,14 +179,15 @@ class TestAnalyzeErrorTask:
 # Test: index_repository task
 # ---------------------------------------------------------------------------
 
-class TestIndexRepositoryTask:
 
+class TestIndexRepositoryTask:
     @patch("workers.tasks._index")
     def test_index_repository_success(self, mock_index):
         from workers.tasks import index_repository
 
         async def _fake(repo_path, service, exts):
             return {"indexed": 50, "total_chunks": 120, "files": 10, "service": service}
+
         mock_index.side_effect = _fake
 
         result = index_repository.apply(args=[".", "orders-svc", [".py"]]).get()
@@ -175,6 +202,7 @@ class TestIndexRepositoryTask:
 
         async def _empty(repo_path, service, exts):
             return {"indexed": 0, "files": 0, "service": service}
+
         mock_index.side_effect = _empty
 
         result = index_repository.apply(args=["./empty", "empty-svc"]).get()
@@ -188,6 +216,7 @@ class TestIndexRepositoryTask:
 
         async def _boom(repo_path, service, exts):
             raise ConnectionError("Qdrant offline")
+
         mock_index.side_effect = _boom
 
         with pytest.raises((Retry, ConnectionError)):
@@ -198,14 +227,15 @@ class TestIndexRepositoryTask:
 # Test: cleanup_stale_pipelines task
 # ---------------------------------------------------------------------------
 
-class TestCleanupStalePipelinesTask:
 
+class TestCleanupStalePipelinesTask:
     @patch("workers.tasks._cleanup_stale")
     def test_cleanup_returns_count(self, mock_cleanup):
         from workers.tasks import cleanup_stale_pipelines
 
         async def _cleaned(minutes):
             return {"cleaned": 7, "stale_after_minutes": minutes}
+
         mock_cleanup.side_effect = _cleaned
 
         result = cleanup_stale_pipelines.apply(args=[30]).get()
@@ -219,6 +249,7 @@ class TestCleanupStalePipelinesTask:
 
         async def _boom(minutes):
             raise RuntimeError("postgres down")
+
         mock_cleanup.side_effect = _boom
 
         result = cleanup_stale_pipelines.apply(args=[30]).get()
@@ -231,14 +262,15 @@ class TestCleanupStalePipelinesTask:
 # Test: warm_stats_cache task
 # ---------------------------------------------------------------------------
 
-class TestWarmStatsCacheTask:
 
+class TestWarmStatsCacheTask:
     @patch("workers.tasks._warm_stats")
     def test_warm_cache_success(self, mock_warm):
         from workers.tasks import warm_stats_cache
 
         async def _warmed():
             return {"cached": True, "stats": {"total_errors": 42}}
+
         mock_warm.side_effect = _warmed
 
         result = warm_stats_cache.apply().get()
@@ -251,6 +283,7 @@ class TestWarmStatsCacheTask:
 
         async def _boom():
             raise RuntimeError("redis connection refused")
+
         mock_warm.side_effect = _boom
 
         result = warm_stats_cache.apply().get()
@@ -262,14 +295,15 @@ class TestWarmStatsCacheTask:
 # Test: optimize_pattern_library task
 # ---------------------------------------------------------------------------
 
-class TestOptimizePatternLibraryTask:
 
+class TestOptimizePatternLibraryTask:
     @patch("workers.tasks._optimize_patterns")
     def test_optimize_deactivates_patterns(self, mock_opt):
         from workers.tasks import optimize_pattern_library
 
         async def _done():
             return {"deactivated": 3}
+
         mock_opt.side_effect = _done
 
         result = optimize_pattern_library.apply().get()
@@ -281,6 +315,7 @@ class TestOptimizePatternLibraryTask:
 
         async def _boom():
             raise RuntimeError("DB constraint error")
+
         mock_opt.side_effect = _boom
 
         result = optimize_pattern_library.apply().get()
@@ -292,8 +327,8 @@ class TestOptimizePatternLibraryTask:
 # Test: _analyze async helper directly
 # ---------------------------------------------------------------------------
 
-class TestAnalyzeHelper:
 
+class TestAnalyzeHelper:
     @pytest.mark.asyncio
     async def test_analyze_builds_correct_return_dict(self):
         """_analyze() builds the expected return dict from PipelineResult."""
@@ -318,6 +353,7 @@ class TestAnalyzeHelper:
                 try:
                     # Import after patching
                     import workers.tasks as tasks_module
+
                     tasks_module.Orchestrator = mock_orch_cls  # type: ignore
                     # Can't fully execute without DB — verify structure only
                     assert callable(_analyze)
@@ -346,8 +382,8 @@ class TestAnalyzeHelper:
 # Test: _cleanup_stale helper directly
 # ---------------------------------------------------------------------------
 
-class TestCleanupHelper:
 
+class TestCleanupHelper:
     @pytest.mark.asyncio
     async def test_cleanup_stale_calls_postgres(self):
         from workers.tasks import _cleanup_stale
@@ -367,8 +403,8 @@ class TestCleanupHelper:
 # Test: _warm_stats helper directly
 # ---------------------------------------------------------------------------
 
-class TestWarmStatsHelper:
 
+class TestWarmStatsHelper:
     @pytest.mark.asyncio
     async def test_warm_stats_caches_result(self):
         from workers.tasks import _warm_stats
@@ -401,8 +437,8 @@ class TestWarmStatsHelper:
 # Test: _optimize_patterns helper directly
 # ---------------------------------------------------------------------------
 
-class TestOptimizeHelper:
 
+class TestOptimizeHelper:
     @pytest.mark.asyncio
     async def test_optimize_deactivates_low_rate_patterns(self):
         from workers.tasks import _optimize_patterns

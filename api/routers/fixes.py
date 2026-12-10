@@ -1,4 +1,5 @@
 """DARA — Fixes router: approve, reject, view validation report."""
+
 from __future__ import annotations
 
 import logging
@@ -120,7 +121,9 @@ async def get_fix(fix_id: str) -> FixResponse:
     try:
         fix = await get_postgres().get_fix(fix_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid fix_id format (must be a UUID)"
+        ) from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
     return FixResponse(
@@ -143,7 +146,9 @@ async def approve_fix(fix_id: str, body: FixApprovalRequest, request: Request) -
     try:
         fix = await pg.get_fix(fix_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid fix_id format (must be a UUID)"
+        ) from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
 
@@ -222,7 +227,9 @@ async def reject_fix(fix_id: str, body: FixRejectionRequest, request: Request) -
     try:
         fix = await pg.get_fix(fix_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid fix_id format (must be a UUID)"
+        ) from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
 
@@ -310,7 +317,9 @@ async def get_validation(fix_id: str) -> dict:
     try:
         fix = await get_postgres().get_fix(fix_id)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid fix_id format (must be a UUID)") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid fix_id format (must be a UUID)"
+        ) from exc
     if not fix:
         raise HTTPException(status_code=404, detail="Fix not found")
     return {

@@ -289,6 +289,7 @@ services:
 
   # ── DARA Alembic Database Migrations ───────────────────────
   migrate:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -317,6 +318,7 @@ services:
 
   # ── DARA FastAPI Backend ──────────────────────────────────
   api:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -339,6 +341,9 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      HF_HOME: /home/dara/.cache/huggingface
+      TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-groq}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
@@ -347,10 +352,15 @@ services:
       GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+    group_add:
+      - "${DOCKER_GID:-0}"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - repo_mirrors:/var/lib/dara/repos
+      - hf_cache:/home/dara/.cache/huggingface
+      - ./.dara_sandbox:/var/lib/dara/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -366,12 +376,13 @@ services:
 
   # ── DARA Celery Worker ────────────────────────────────────
   celery_worker:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
     container_name: dara_prod_worker
     <<: [*restart-policy, *default-logging]
-    command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--loglevel=info"]
+    command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--concurrency=${CELERY_CONCURRENCY:-2}", "--loglevel=info"]
     environment:
       ENVIRONMENT: production
       JWT_SECRET: ${JWT_SECRET}
@@ -388,6 +399,9 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      HF_HOME: /home/dara/.cache/huggingface
+      TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-groq}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
@@ -396,8 +410,13 @@ services:
       GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+    group_add:
+      - "${DOCKER_GID:-0}"
     volumes:
       - repo_mirrors:/var/lib/dara/repos
+      - hf_cache:/home/dara/.cache/huggingface
+      - ./.dara_sandbox:/var/lib/dara/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -406,14 +425,15 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "celery -A workers.main inspect ping -d celery@$$HOSTNAME --timeout 5 || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import os, pathlib, redis; assert any('celery' in p.read_text(errors='ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline')); assert redis.from_url(os.environ['REDIS_URL']).ping()\" || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s
+      start_period: 30s
 
   # ── DARA Celery Beat Scheduler ────────────────────────────
   celery_beat:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -454,6 +474,7 @@ services:
 
   # ── DARA Admin UI ─────────────────────────────────────────
   artisan-admin:
+    image: dara-admin-ui:latest
     build:
       context: ./artisan-admin
       dockerfile: Dockerfile
@@ -477,6 +498,7 @@ volumes:
   jaeger_data:
   es_data:
   repo_mirrors:
+  hf_cache:
 
 networks:
   default:

@@ -36,6 +36,7 @@ config/*.pem
 *.key
 
 # Local logs, exports & scratch artifacts
+.dara_sandbox
 logs
 exports
 metrics_results

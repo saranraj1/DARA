@@ -4,6 +4,7 @@ Priority-based LLM routing with Redis caching, rate-limit detection,
 and automatic fallback across Groq → Gemini Flash → Gemini Pro → Local Ollama.
 All methods are async. All responses are cached by prompt hash.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -13,9 +14,11 @@ import time
 from typing import Any
 
 try:
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types as genai_types
 except ImportError:
-    genai = None
+    genai = None  # type: ignore[assignment]
+    genai_types = None  # type: ignore[assignment]
 
 from openai import AsyncOpenAI, RateLimitError
 
@@ -72,20 +75,24 @@ class LLMRouter:
         # Gemini
         if genai is not None and getattr(settings, "google_api_key", None):
             try:
-                genai.configure(api_key=settings.google_api_key)
-                self._gemini_flash = genai.GenerativeModel(settings.gemini_flash_model)
-                self._gemini_pro = genai.GenerativeModel(settings.gemini_pro_model)
+                self._gemini_client = genai.Client(api_key=settings.google_api_key)
+                self._gemini_flash = settings.gemini_flash_model
+                self._gemini_pro = settings.gemini_pro_model
             except Exception as e:
-                logger.warning("LLMRouter: Failed to initialize Gemini models: %s", e)
+                logger.warning("LLMRouter: Failed to initialize Gemini client: %s", e)
+                self._gemini_client = None
                 self._gemini_flash = None
                 self._gemini_pro = None
         else:
+            self._gemini_client = None
             self._gemini_flash = None
             self._gemini_pro = None
 
         # Provider rate-limit trackers
         self._providers = {
-            "groq": LLMProvider("groq", rpm_limit=28),       # ~14400/day = 600/hr = 10/min * safety factor
+            "groq": LLMProvider(
+                "groq", rpm_limit=28
+            ),  # ~14400/day = 600/hr = 10/min * safety factor
             "gemini_flash": LLMProvider("gemini_flash", rpm_limit=12),
             "gemini_pro": LLMProvider("gemini_pro", rpm_limit=1),
             "ollama": LLMProvider("ollama", rpm_limit=999),  # No limit (local)
@@ -182,9 +189,7 @@ class LLMRouter:
                 last_error = e
                 continue
 
-        raise RuntimeError(
-            f"All LLM providers exhausted. Last error: {last_error}"
-        ) from last_error
+        raise RuntimeError(f"All LLM providers exhausted. Last error: {last_error}") from last_error
 
     async def embed(self, text: str) -> list[float]:
         """Generate text embeddings without blocking the async event loop."""
@@ -245,6 +250,7 @@ class LLMRouter:
             # Best-effort token count
             try:
                 import tiktoken
+
                 enc = tiktoken.get_encoding("cl100k_base")
                 prompt_tokens = len(enc.encode(prompt))
                 completion_tokens = len(enc.encode(response))
@@ -254,8 +260,12 @@ class LLMRouter:
                 completion_tokens = max(1, len(response) // 4)
 
             llm_tokens_total.labels(provider=provider, token_type="prompt").inc(prompt_tokens)
-            llm_tokens_total.labels(provider=provider, token_type="completion").inc(completion_tokens)
-            llm_token_batch_size.labels(provider=provider).observe(prompt_tokens + completion_tokens)
+            llm_tokens_total.labels(provider=provider, token_type="completion").inc(
+                completion_tokens
+            )
+            llm_token_batch_size.labels(provider=provider).observe(
+                prompt_tokens + completion_tokens
+            )
 
             cost = estimate_llm_cost_usd(provider, prompt_tokens, completion_tokens)
             if cost > 0:
@@ -263,7 +273,10 @@ class LLMRouter:
 
             logger.debug(
                 "LLM cost: provider=%s prompt_tokens=%d completion_tokens=%d usd=%.6f",
-                provider, prompt_tokens, completion_tokens, cost,
+                provider,
+                prompt_tokens,
+                completion_tokens,
+                cost,
             )
         except Exception as e:
             logger.debug("_emit_cost_metrics failed (non-blocking): %s", e)
@@ -312,31 +325,20 @@ class LLMRouter:
             )
             return str(response.choices[0].message.content)
 
-        elif provider_name == "gemini_flash":
-            if self._gemini_flash is None or genai is None:
-                raise RuntimeError("Gemini Flash model is not configured")
+        elif provider_name in ("gemini_flash", "gemini_pro"):
+            model_id = self._gemini_flash if provider_name == "gemini_flash" else self._gemini_pro
+            if not model_id or self._gemini_client is None or genai_types is None:
+                raise RuntimeError(f"{provider_name} model is not configured")
             full_prompt = f"{system}\n\n{prompt}"
-            response = await asyncio.to_thread(
-                self._gemini_flash.generate_content,
-                full_prompt,
-                generation_config=genai.GenerationConfig(  # type: ignore
-                    temperature=temperature,
-                    max_output_tokens=max_tokens,
-                ),
+            config = genai_types.GenerateContentConfig(
+                temperature=temperature,
+                max_output_tokens=max_tokens,
             )
-            return str(response.text)
-
-        elif provider_name == "gemini_pro":
-            if self._gemini_pro is None or genai is None:
-                raise RuntimeError("Gemini Pro model is not configured")
-            full_prompt = f"{system}\n\n{prompt}"
             response = await asyncio.to_thread(
-                self._gemini_pro.generate_content,
-                full_prompt,
-                generation_config=genai.GenerationConfig(  # type: ignore
-                    temperature=temperature,
-                    max_output_tokens=max_tokens,
-                ),
+                self._gemini_client.models.generate_content,
+                model=model_id,
+                contents=full_prompt,
+                config=config,
             )
             return str(response.text)
 

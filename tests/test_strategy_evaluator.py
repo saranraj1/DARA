@@ -9,15 +9,16 @@ Covers:
   - _compute_winner: draw when rates within 5%
   - EvalStats.is_reliable is False for < 5 total
 """
+
 import sys
 
 sys.path.insert(0, ".")
 
 
 class TestWilsonInterval:
-
     def _evaluator(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         return StrategyEvaluator()
 
     def test_all_successes_give_high_lower_bound(self):
@@ -45,21 +46,27 @@ class TestWilsonInterval:
 
 
 class TestWinnerComputation:
-
     def _make_stats(self, vid, accepted, total):
         from agents.strategy_evaluator import EvalStats, StrategyEvaluator
+
         ev = StrategyEvaluator()
         lo, hi = ev._wilson_interval(accepted, total)
         rate = accepted / total if total > 0 else 0.0
         return EvalStats(
-            variant_id=vid, variant_name=vid, error_class="test",
-            accepted=accepted, rejected=total-accepted,
-            total=total, acceptance_rate=rate,
-            wilson_lower=lo, wilson_upper=hi,
+            variant_id=vid,
+            variant_name=vid,
+            error_class="test",
+            accepted=accepted,
+            rejected=total - accepted,
+            total=total,
+            acceptance_rate=rate,
+            wilson_lower=lo,
+            wilson_upper=hi,
         )
 
     def test_clear_winner_variant_a(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         ev = StrategyEvaluator()
         # A: 10/10 → high lower bound; B: 1/10 → low upper bound
         stats_a = self._make_stats("a", 10, 10)
@@ -70,6 +77,7 @@ class TestWinnerComputation:
 
     def test_clear_winner_variant_b(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         ev = StrategyEvaluator()
         stats_a = self._make_stats("a", 1, 10)
         stats_b = self._make_stats("b", 10, 10)
@@ -78,6 +86,7 @@ class TestWinnerComputation:
 
     def test_draw_when_very_close(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         ev = StrategyEvaluator()
         stats_a = self._make_stats("a", 5, 10)
         stats_b = self._make_stats("b", 5, 10)
@@ -86,6 +95,7 @@ class TestWinnerComputation:
 
     def test_inconclusive_below_min_sample(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         ev = StrategyEvaluator()
         stats_a = self._make_stats("a", 2, 2)
         stats_b = self._make_stats("b", 0, 2)
@@ -95,21 +105,34 @@ class TestWinnerComputation:
 
 
 class TestEvalStats:
-
     def test_is_reliable_false_below_5(self):
         from agents.strategy_evaluator import EvalStats
+
         stats = EvalStats(
-            variant_id="v1", variant_name="v1", error_class="test",
-            accepted=2, rejected=2, total=4,
-            acceptance_rate=0.5, wilson_lower=0.1, wilson_upper=0.9,
+            variant_id="v1",
+            variant_name="v1",
+            error_class="test",
+            accepted=2,
+            rejected=2,
+            total=4,
+            acceptance_rate=0.5,
+            wilson_lower=0.1,
+            wilson_upper=0.9,
         )
         assert not stats.is_reliable
 
     def test_is_reliable_true_at_5(self):
         from agents.strategy_evaluator import EvalStats
+
         stats = EvalStats(
-            variant_id="v1", variant_name="v1", error_class="test",
-            accepted=3, rejected=2, total=5,
-            acceptance_rate=0.6, wilson_lower=0.2, wilson_upper=0.9,
+            variant_id="v1",
+            variant_name="v1",
+            error_class="test",
+            accepted=3,
+            rejected=2,
+            total=5,
+            acceptance_rate=0.6,
+            wilson_lower=0.2,
+            wilson_upper=0.9,
         )
         assert stats.is_reliable

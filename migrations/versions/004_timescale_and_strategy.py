@@ -17,18 +17,19 @@ Revision ID: 004
 Revises: 003
 Create Date: 2026-04-18
 """
+
 from __future__ import annotations
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "004"
-down_revision: Union[str, None] = "003"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "003"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -340,10 +341,12 @@ def upgrade() -> None:
     # used by the AnomalyDetector.
     try:
         bind.execute(sa.text("SAVEPOINT before_hypertable"))
-        bind.execute(sa.text(
-            "SELECT create_hypertable('distributed_traces', 'started_at', "
-            "if_not_exists => TRUE, migrate_data => TRUE)"
-        ))
+        bind.execute(
+            sa.text(
+                "SELECT create_hypertable('distributed_traces', 'started_at', "
+                "if_not_exists => TRUE, migrate_data => TRUE)"
+            )
+        )
         bind.execute(sa.text("RELEASE SAVEPOINT before_hypertable"))
     except Exception:
         bind.execute(sa.text("ROLLBACK TO SAVEPOINT before_hypertable"))

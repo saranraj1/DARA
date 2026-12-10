@@ -1,13 +1,15 @@
-﻿"""
+"""
 Live end-to-end pipeline test for Week 4.
 Uses real Groq LLM. Tests: DebuggerAgent -> FixerAgent -> ReviewerAgent
 No database writes - pure in-memory test.
 """
+
 import asyncio
 import sys
 import time
 
 sys.path.insert(0, ".")
+
 
 async def main():
     print("=== DARA Live Pipeline Test (Week 4) ===\n")
@@ -54,7 +56,9 @@ async def main():
             "        return result.scalar_one_or_none()\n"
         ),
         related_functions=[],
-        recent_commits=[{"sha": "abc1234", "date": "2026-04-17", "message": "fix: update error retrieval"}],
+        recent_commits=[
+            {"sha": "abc1234", "date": "2026-04-17", "message": "fix: update error retrieval"}
+        ],
         similar_past_bugs=[],
         total_tokens=120,
     )
@@ -64,14 +68,19 @@ async def main():
     t0 = time.perf_counter()
     debugger = DebuggerAgent(llm_router=llm)
     root_cause = await debugger.analyze(bundle, error)
-    d1 = (time.perf_counter()-t0)*1000
+    d1 = (time.perf_counter() - t0) * 1000
     print(f"  Confidence:   {root_cause.confidence:.2f}")
     print(f"  Strategy:     {root_cause.suggested_strategy}")
     print(f"  Root cause:   {root_cause.root_cause[:80]}...")
     print(f"  Files:        {root_cause.files_to_change}")
     print(f"  Time:         {d1:.0f}ms")
     assert root_cause.confidence > 0, "Confidence must be > 0"
-    assert root_cause.suggested_strategy in {"template_based","llm_single_file","llm_multi_file","human_escalation"}
+    assert root_cause.suggested_strategy in {
+        "template_based",
+        "llm_single_file",
+        "llm_multi_file",
+        "human_escalation",
+    }
     print("  PASS\n")
 
     # ── Step 2: FixerAgent ──────────────────────────────────────
@@ -79,7 +88,7 @@ async def main():
     t0 = time.perf_counter()
     fixer = FixerAgent(llm_router=llm)
     fix = await fixer.generate(root_cause, bundle, error)
-    d2 = (time.perf_counter()-t0)*1000
+    d2 = (time.perf_counter() - t0) * 1000
     print(f"  Files changed:  {fix.total_files_changed}")
     print(f"  Lines changed:  {fix.total_lines_changed}")
     print(f"  Risk:           {fix.regression_risk}")
@@ -95,21 +104,22 @@ async def main():
     t0 = time.perf_counter()
     reviewer = ReviewerAgent(llm_router=llm)
     review = await reviewer.review(fix, root_cause, error)
-    d3 = (time.perf_counter()-t0)*1000
+    d3 = (time.perf_counter() - t0) * 1000
     print(f"  Quality score:    {review.quality_score:.2f}")
     print(f"  Recommendation:   {review.overall_recommendation}")
     print(f"  Correctness:      {review.correctness_passes}")
     print(f"  Security:         {review.security_passes}")
     print(f"  Notes:            {review.reviewer_notes[:80]}...")
     print(f"  Time:             {d3:.0f}ms")
-    assert review.overall_recommendation in {"approve","approve_with_comments","reject"}
+    assert review.overall_recommendation in {"approve", "approve_with_comments", "reject"}
     print("  PASS\n")
 
     total = d1 + d2 + d3
-    print(f"=== PIPELINE COMPLETE ===")
+    print("=== PIPELINE COMPLETE ===")
     print(f"Total time: {total:.0f}ms (target: <30000ms)")
     print(f"Debugger: {d1:.0f}ms | Fixer: {d2:.0f}ms | Reviewer: {d3:.0f}ms")
     assert total < 30000, f"Pipeline too slow: {total:.0f}ms"
     print("\n=== ALL LIVE BENCHMARKS PASSED ===")
+
 
 asyncio.run(main())

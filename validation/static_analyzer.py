@@ -49,7 +49,9 @@ class StaticAnalyzer:
         ("password =", "S105", "Hardcoded password"),
     ]
 
-    async def analyze(self, file_path: str, patched_content: str) -> StaticAnalysisResult:
+    async def analyze(
+        self, file_path: str, patched_content: str, language: str = "python"
+    ) -> StaticAnalysisResult:
         t0 = time.perf_counter()
 
         if file_path:
@@ -79,7 +81,9 @@ class StaticAnalyzer:
             tmp_path = f.name
 
         try:
-            if shutil.which("ruff"):
+            lang_norm = (language or "python").strip().lower()
+            is_python = lang_norm == "python" and suffix in (".py", ".pyi")
+            if is_python and shutil.which("ruff"):
                 result = await asyncio.to_thread(self._run_ruff, tmp_path)
             else:
                 result = self._regex_scan(patched_content)

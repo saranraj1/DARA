@@ -9,6 +9,7 @@ Covers:
   - BlameAttributionEngine: no GitHub token → skips API enrichment
   - BlameResult.summary includes author and confidence
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -20,9 +21,9 @@ import pytest
 
 
 class TestBlameResult:
-
     def _make_result(self, **kwargs):
         from context.blame_attribution import BlameResult
+
         defaults = dict(
             service_name="payment-svc",
             commit_sha="abc123def456",
@@ -55,8 +56,10 @@ class TestBlameResult:
 
     def test_no_commit_summary(self):
         result = self._make_result(
-            commit_sha=None, commit_sha_short=None,
-            author_name=None, author_email=None,
+            commit_sha=None,
+            commit_sha_short=None,
+            author_name=None,
+            author_email=None,
             hours_before_error=None,
             deploy_found=False,
         )
@@ -64,9 +67,9 @@ class TestBlameResult:
 
 
 class TestBlameAttributionEngine:
-
     def _engine(self, pg=None):
         from context.blame_attribution import BlameAttributionEngine
+
         return BlameAttributionEngine(github_token=None, postgres=pg)
 
     @pytest.mark.asyncio
@@ -85,11 +88,13 @@ class TestBlameAttributionEngine:
     async def test_deploy_found_adds_base_confidence(self):
         now = datetime.now(UTC)
         mock_pg = MagicMock()
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "abc123",
-            "deployed_at": (now - timedelta(hours=50)).isoformat(),
-            "deployed_by": "github-actions",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "abc123",
+                "deployed_at": (now - timedelta(hours=50)).isoformat(),
+                "deployed_by": "github-actions",
+            }
+        )
         engine = self._engine(pg=mock_pg)
         result = await engine.attribute(
             service_name="svc",
@@ -103,11 +108,13 @@ class TestBlameAttributionEngine:
     async def test_recent_deploy_boosts_confidence(self):
         now = datetime.now(UTC)
         mock_pg = MagicMock()
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "xyz999",
-            "deployed_at": (now - timedelta(hours=2)).isoformat(),
-            "deployed_by": "cd-pipeline",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "xyz999",
+                "deployed_at": (now - timedelta(hours=2)).isoformat(),
+                "deployed_by": "cd-pipeline",
+            }
+        )
         engine = self._engine(pg=mock_pg)
         result = await engine.attribute(
             service_name="svc",
@@ -124,20 +131,24 @@ class TestBlameAttributionEngine:
         mock_pg = MagicMock()
 
         # Old deploy (50h)
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "old111",
-            "deployed_at": (now - timedelta(hours=50)).isoformat(),
-            "deployed_by": "cd-pipeline",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "old111",
+                "deployed_at": (now - timedelta(hours=50)).isoformat(),
+                "deployed_by": "cd-pipeline",
+            }
+        )
         engine_old = self._engine(pg=mock_pg)
         result_old = await engine_old.attribute("svc", now)
 
         # Recent deploy (2h)
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "new222",
-            "deployed_at": (now - timedelta(hours=2)).isoformat(),
-            "deployed_by": "cd-pipeline",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "new222",
+                "deployed_at": (now - timedelta(hours=2)).isoformat(),
+                "deployed_by": "cd-pipeline",
+            }
+        )
         engine_recent = self._engine(pg=mock_pg)
         result_recent = await engine_recent.attribute("svc", now)
 
@@ -147,26 +158,30 @@ class TestBlameAttributionEngine:
     async def test_no_github_token_skips_enrichment(self):
         now = datetime.now(UTC)
         mock_pg = MagicMock()
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "abc123",
-            "deployed_at": now.isoformat(),
-            "deployed_by": "ci",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "abc123",
+                "deployed_at": now.isoformat(),
+                "deployed_by": "ci",
+            }
+        )
         engine = self._engine(pg=mock_pg)
         # No token — GitHub enrichment skipped
         result = await engine.attribute("svc", now, repo_full_name="org/repo")
-        assert result.author_email is None   # not enriched from GitHub
+        assert result.author_email is None  # not enriched from GitHub
         assert result.commit_sha == "abc123"
 
     @pytest.mark.asyncio
     async def test_blame_method_set_correctly(self):
         now = datetime.now(UTC)
         mock_pg = MagicMock()
-        mock_pg.get_latest_deploy_before = AsyncMock(return_value={
-            "commit_sha": "sha01",
-            "deployed_at": now.isoformat(),
-            "deployed_by": "ci",
-        })
+        mock_pg.get_latest_deploy_before = AsyncMock(
+            return_value={
+                "commit_sha": "sha01",
+                "deployed_at": now.isoformat(),
+                "deployed_by": "ci",
+            }
+        )
         engine = self._engine(pg=mock_pg)
         result = await engine.attribute("svc", now)
         assert result.blame_method == "deploy_correlation"

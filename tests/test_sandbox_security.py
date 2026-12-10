@@ -7,6 +7,7 @@ Unit tests for:
   - ReviewerAgent security gate (immediate rejection, LLM bypass)
   - Orchestrator security retry loop
 """
+
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,6 +21,7 @@ from validation.security_auditor import SecurityAuditor, SecurityAuditResult, Se
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixtures
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def make_patch(diff: str = "", file_path: str = "app/main.py") -> PatchFile:
     return PatchFile(
@@ -63,8 +65,8 @@ def make_root_cause() -> RootCauseResult:
 # SandboxRunner — Docker path
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestSandboxRunnerDocker:
 
+class TestSandboxRunnerDocker:
     @pytest.mark.asyncio
     async def test_passes_clean_fix(self):
         """Sandbox returns passed=True when Docker run exits 0."""
@@ -74,9 +76,15 @@ class TestSandboxRunnerDocker:
         # Mock docker availability and container execution
         with (
             patch.object(runner, "_docker_ok", new=AsyncMock(return_value=True)),
-            patch.object(runner, "_run_in_docker", new=AsyncMock(
-                return_value=SandboxResult(passed=True, failure_log="", iterations=1, used_docker=True)
-            )),
+            patch.object(
+                runner,
+                "_run_in_docker",
+                new=AsyncMock(
+                    return_value=SandboxResult(
+                        passed=True, failure_log="", iterations=1, used_docker=True
+                    )
+                ),
+            ),
         ):
             result = await runner.run(fix)
 
@@ -117,8 +125,11 @@ class TestSandboxRunnerDocker:
             patch.object(runner, "_run_in_docker", side_effect=docker_side_effect),
         ):
             result = await runner.run(
-                fix, debugger=mock_debugger, fixer=mock_fixer,
-                bundle=bundle, error=error,
+                fix,
+                debugger=mock_debugger,
+                fixer=mock_fixer,
+                bundle=bundle,
+                error=error,
             )
 
         assert result.passed is True
@@ -130,6 +141,7 @@ class TestSandboxRunnerDocker:
     async def test_exhausts_iterations_and_returns_failure(self):
         """After MAX_ITERATIONS all fail, returns passed=False."""
         from validation.sandbox_runner import MAX_ITERATIONS
+
         fix = make_fix()
         runner = SandboxRunner(repo_path=".")
         mock_debugger = AsyncMock()
@@ -139,13 +151,22 @@ class TestSandboxRunnerDocker:
 
         with (
             patch.object(runner, "_docker_ok", new=AsyncMock(return_value=True)),
-            patch.object(runner, "_run_in_docker", new=AsyncMock(
-                return_value=SandboxResult(passed=False, failure_log="always fails", used_docker=True)
-            )),
+            patch.object(
+                runner,
+                "_run_in_docker",
+                new=AsyncMock(
+                    return_value=SandboxResult(
+                        passed=False, failure_log="always fails", used_docker=True
+                    )
+                ),
+            ),
         ):
             result = await runner.run(
-                fix, debugger=mock_debugger, fixer=mock_fixer,
-                bundle=MagicMock(), error={"id": "x"},
+                fix,
+                debugger=mock_debugger,
+                fixer=mock_fixer,
+                bundle=MagicMock(),
+                error={"id": "x"},
             )
 
         assert result.passed is False
@@ -169,8 +190,8 @@ class TestSandboxRunnerDocker:
 # SecurityAuditor
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestSecurityAuditor:
 
+class TestSecurityAuditor:
     @pytest.mark.asyncio
     async def test_high_severity_eval_detected_by_regex(self):
         """eval() is always a HIGH finding via regex fallback."""
@@ -220,22 +241,27 @@ class TestSecurityAuditor:
         """Bandit HIGH/HIGH severity→confidence maps to DARA HIGH."""
         auditor = SecurityAuditor()
         bandit_output = {
-            "results": [{
-                "test_id": "B307",
-                "issue_text": "Use of possibly insecure function - consider using safer alternatives",
-                "issue_severity": "HIGH",
-                "issue_confidence": "HIGH",
-                "line_number": 5,
-            }],
+            "results": [
+                {
+                    "test_id": "B307",
+                    "issue_text": "Use of possibly insecure function - consider using safer alternatives",
+                    "issue_severity": "HIGH",
+                    "issue_confidence": "HIGH",
+                    "line_number": 5,
+                }
+            ],
             "metrics": {},
         }
 
         import json
+
         diff = "+eval(user_input)\n"
         fix = make_fix([make_patch(diff)])
 
         with (
-            patch("shutil.which", side_effect=lambda x: "/usr/bin/bandit" if x == "bandit" else None),
+            patch(
+                "shutil.which", side_effect=lambda x: "/usr/bin/bandit" if x == "bandit" else None
+            ),
             patch("subprocess.run") as mock_run,
         ):
             mock_run.return_value = MagicMock(
@@ -254,23 +280,28 @@ class TestSecurityAuditor:
         """Semgrep ERROR severity maps to DARA HIGH."""
         auditor = SecurityAuditor()
         semgrep_output = {
-            "results": [{
-                "check_id": "python.lang.security.audit.eval-detected.eval-detected",
-                "start": {"line": 3},
-                "extra": {
-                    "severity": "ERROR",
-                    "message": "Detected the use of eval(). eval() can be dangerous ...",
-                },
-            }],
+            "results": [
+                {
+                    "check_id": "python.lang.security.audit.eval-detected.eval-detected",
+                    "start": {"line": 3},
+                    "extra": {
+                        "severity": "ERROR",
+                        "message": "Detected the use of eval(). eval() can be dangerous ...",
+                    },
+                }
+            ],
             "errors": [],
         }
 
         import json
+
         diff = "+eval(data)\n"
         fix = make_fix([make_patch(diff)])
 
         with (
-            patch("shutil.which", side_effect=lambda x: "/usr/bin/semgrep" if x == "semgrep" else None),
+            patch(
+                "shutil.which", side_effect=lambda x: "/usr/bin/semgrep" if x == "semgrep" else None
+            ),
             patch("subprocess.run") as mock_run,
         ):
             mock_run.return_value = MagicMock(
@@ -300,8 +331,8 @@ class TestSecurityAuditor:
 # ReviewerAgent security gate
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestReviewerSecurityGate:
 
+class TestReviewerSecurityGate:
     @pytest.mark.asyncio
     async def test_high_severity_bypasses_llm_and_rejects(self):
         """When SecurityAuditor finds HIGH, LLM is never called and rec=reject."""
@@ -313,10 +344,16 @@ class TestReviewerSecurityGate:
         high_audit = SecurityAuditResult(
             rejected=True,
             has_high_severity=True,
-            findings=[SecurityFinding(
-                tool="regex", rule_id="R001", severity="HIGH",
-                message="eval() usage", file_path="app.py", line=5,
-            )],
+            findings=[
+                SecurityFinding(
+                    tool="regex",
+                    rule_id="R001",
+                    severity="HIGH",
+                    message="eval() usage",
+                    file_path="app.py",
+                    line=5,
+                )
+            ],
             tools_run=["regex"],
             rejection_reason="[HIGH][regex/R001] eval() usage (app.py:5)",
         )
@@ -345,8 +382,10 @@ class TestReviewerSecurityGate:
         reviewer = ReviewerAgent(llm_router=mock_llm)
 
         clean_audit = SecurityAuditResult(
-            rejected=False, has_high_severity=False,
-            findings=[], tools_run=["regex"],
+            rejected=False,
+            has_high_severity=False,
+            findings=[],
+            tools_run=["regex"],
         )
 
         with patch.object(reviewer._auditor, "audit", new=AsyncMock(return_value=clean_audit)):
@@ -362,8 +401,8 @@ class TestReviewerSecurityGate:
 # Orchestrator security retry loop
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestOrchestratorSecurityRetry:
 
+class TestOrchestratorSecurityRetry:
     def _make_orchestrator(self, mock_fixer, mock_reviewer):
         """Build a minimal Orchestrator with mocked dependencies."""
         from agents.orchestrator import Orchestrator
@@ -393,13 +432,16 @@ class TestOrchestratorSecurityRetry:
         clean_fix = make_fix([make_patch("+x = safe_function(input)\n")])
 
         security_rejection = ReviewResult(
-            quality_score=0.0, correctness_passes=False, security_passes=False,
+            quality_score=0.0,
+            correctness_passes=False,
+            security_passes=False,
             overall_recommendation="reject",
             rejection_reason="Security audit: HIGH severity",
             reviewer_notes="Bandit found eval()",
             issues=["[HIGH] eval() detected"],
             security_audit=SecurityAuditResult(
-                rejected=True, has_high_severity=True,
+                rejected=True,
+                has_high_severity=True,
                 findings=[SecurityFinding("regex", "R001", "HIGH", "eval()", "app.py", 5)],
                 tools_run=["regex"],
                 rejection_reason="eval()",
@@ -407,13 +449,18 @@ class TestOrchestratorSecurityRetry:
         )
 
         approval = ReviewResult(
-            quality_score=0.9, correctness_passes=True, security_passes=True,
+            quality_score=0.9,
+            correctness_passes=True,
+            security_passes=True,
             overall_recommendation="approve",
             rejection_reason=None,
             reviewer_notes="Looks good",
             issues=[],
             security_audit=SecurityAuditResult(
-                rejected=False, has_high_severity=False, findings=[], tools_run=["regex"],
+                rejected=False,
+                has_high_severity=False,
+                findings=[],
+                tools_run=["regex"],
             ),
         )
 
@@ -426,7 +473,8 @@ class TestOrchestratorSecurityRetry:
         orch = self._make_orchestrator(mock_fixer, mock_reviewer)
 
         final_fix, final_review, retries = await orch._review_with_security_retry(
-            fix=fix, root_cause=root_cause,
+            fix=fix,
+            root_cause=root_cause,
             error={"id": "e1", "error_class": "ValueError", "message": "bad"},
             bundle=MagicMock(),
         )
@@ -450,14 +498,19 @@ class TestOrchestratorSecurityRetry:
 
         def make_sec_rejection():
             return ReviewResult(
-                quality_score=0.0, correctness_passes=False, security_passes=False,
+                quality_score=0.0,
+                correctness_passes=False,
+                security_passes=False,
                 overall_recommendation="reject",
                 rejection_reason="Security: eval() detected",
-                reviewer_notes="blocked", issues=[],
+                reviewer_notes="blocked",
+                issues=[],
                 security_audit=SecurityAuditResult(
-                    rejected=True, has_high_severity=True,
+                    rejected=True,
+                    has_high_severity=True,
                     findings=[SecurityFinding("regex", "R001", "HIGH", "eval()", "app.py", 1)],
-                    tools_run=["regex"], rejection_reason="eval()",
+                    tools_run=["regex"],
+                    rejection_reason="eval()",
                 ),
             )
 
@@ -465,12 +518,15 @@ class TestOrchestratorSecurityRetry:
         mock_fixer.generate.return_value = fix
 
         mock_reviewer = AsyncMock()
-        mock_reviewer.review.side_effect = [make_sec_rejection() for _ in range(MAX_SECURITY_RETRIES + 1)]
+        mock_reviewer.review.side_effect = [
+            make_sec_rejection() for _ in range(MAX_SECURITY_RETRIES + 1)
+        ]
 
         orch = self._make_orchestrator(mock_fixer, mock_reviewer)
 
         final_fix, final_review, retries = await orch._review_with_security_retry(
-            fix=fix, root_cause=root_cause,
+            fix=fix,
+            root_cause=root_cause,
             error={"id": "e1", "error_class": "ValueError", "message": "bad"},
             bundle=MagicMock(),
         )

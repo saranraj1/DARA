@@ -8,10 +8,11 @@ Revision ID: 006
 Revises: 005
 Create Date: 2026-12-09
 """
+
 from __future__ import annotations
 
 import logging
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -20,9 +21,9 @@ from sqlalchemy.dialects import postgresql
 logger = logging.getLogger(__name__)
 
 revision: str = "006"
-down_revision: Union[str, None] = "005"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "005"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -118,8 +119,18 @@ def upgrade() -> None:
         sa.Column("auto_merge_min_confidence", sa.Float(), server_default="0.88", nullable=False),
         sa.Column("require_repro_test", sa.Boolean(), server_default="true", nullable=False),
         sa.Column("is_active", sa.Boolean(), server_default="true", nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.CheckConstraint(
             "repair_mode IN ('draft_only', 'auto_pr', 'auto_merge')",
             name="chk_repo_policies_repair_mode",
@@ -139,7 +150,9 @@ def downgrade() -> None:
     op.drop_constraint("fk_sv_superseded_by", "strategy_variants", type_="foreignkey")
 
     op.drop_constraint("fk_pipeline_runs_error_id", "pipeline_runs", type_="foreignkey")
-    op.create_foreign_key("fk_pipeline_runs_error_id", "pipeline_runs", "errors", ["error_id"], ["id"])
+    op.create_foreign_key(
+        "fk_pipeline_runs_error_id", "pipeline_runs", "errors", ["error_id"], ["id"]
+    )
     op.drop_constraint("fk_fixes_error_id", "fixes", type_="foreignkey")
     op.create_foreign_key("fk_fixes_error_id", "fixes", "errors", ["error_id"], ["id"])
 

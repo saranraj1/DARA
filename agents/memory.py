@@ -32,6 +32,7 @@ def _schedule_consolidation(coro) -> None:
                 asyncio.run(coro)
             except Exception as e:
                 logger.debug("_schedule_consolidation thread: %s", e)
+
         t = threading.Thread(target=_run_in_thread, daemon=True)
         t.start()
 
@@ -52,6 +53,7 @@ class PatternMemory:
         if self._pg:
             return self._pg
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     async def find_template(self, error: dict) -> dict | None:
@@ -63,7 +65,8 @@ class PatternMemory:
             if t:
                 logger.info(
                     "PatternMemory: hit for %s (rate=%.2f)",
-                    error.get("error_class"), float(t.success_rate or 0)
+                    error.get("error_class"),
+                    float(t.success_rate or 0),
                 )
                 return {
                     "template_id": str(t.id),
@@ -102,14 +105,16 @@ class PatternMemory:
             return
 
         try:
-            await self._get_pg().upsert_pattern({
-                "error_class": ec,
-                "service": svc,
-                "root_cause_pattern": rc,
-                "fix_strategy": strat,
-                "confidence_threshold": conf,
-                "example_fix": example,
-            })
+            await self._get_pg().upsert_pattern(
+                {
+                    "error_class": ec,
+                    "service": svc,
+                    "root_cause_pattern": rc,
+                    "fix_strategy": strat,
+                    "confidence_threshold": conf,
+                    "example_fix": example,
+                }
+            )
             logger.info("PatternMemory: stored success pattern for %s (fix_id=%s)", ec, fix_id)
 
             # Phase 3: fire-and-forget into Neo4j institutional memory graph
@@ -117,8 +122,9 @@ class PatternMemory:
             # and sync (Celery) execution contexts — no RuntimeError possible.
             try:
                 from agents.memory_consolidation import get_consolidation_agent
+
                 consolidation = get_consolidation_agent(
-                    neo4j=getattr(self, '_neo4j', None),
+                    neo4j=getattr(self, "_neo4j", None),
                     postgres=self._pg,
                 )
                 _schedule_consolidation(
@@ -148,15 +154,18 @@ class PatternMemory:
                 await pg.record_pattern_failure(error_class=error_class)
             logger.info(
                 "PatternMemory: recorded failure for %s (fix_id=%s) reason=%s",
-                error_class, fix_id, failure_reason[:80],
+                error_class,
+                fix_id,
+                failure_reason[:80],
             )
 
             # Phase 3: fire-and-forget rejection into Neo4j memory graph
             # FLAW-4 fix: same safe scheduling as record_success
             try:
                 from agents.memory_consolidation import get_consolidation_agent
+
                 consolidation = get_consolidation_agent(
-                    neo4j=getattr(self, '_neo4j', None),
+                    neo4j=getattr(self, "_neo4j", None),
                     postgres=self._pg,
                 )
                 _schedule_consolidation(

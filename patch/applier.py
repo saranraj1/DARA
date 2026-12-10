@@ -4,6 +4,7 @@ DARA — Patch Applier (Temp-Dir Safe Mode)
 Applies unified diffs strictly to a copy of source files in a temp directory
 with canonical path-containment validation (`safe_join`).
 """
+
 from __future__ import annotations
 
 import asyncio

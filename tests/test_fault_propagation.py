@@ -10,6 +10,7 @@ Covers:
   - Single-service error → confidence scoring
   - Multi-service chain: A→B(ERROR)→C(ERROR) — root=B, propagation=[B,C]
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 import pytest
 
 # ── Helpers ────────────────────────────────────────────────────
+
 
 def make_span(
     trace_id="t1",
@@ -33,6 +35,7 @@ def make_span(
     started_offset_sec=0,
 ):
     from ingestion.otel_receiver import NormalisedSpan
+
     return NormalisedSpan(
         trace_id=trace_id,
         span_id=span_id,
@@ -49,10 +52,11 @@ def make_span(
 
 # ── ServiceTopologyBuilder Tests ──────────────────────────────
 
-class TestServiceTopologyBuilder:
 
+class TestServiceTopologyBuilder:
     def _builder(self):
         from graph.topology import ServiceTopologyBuilder
+
         return ServiceTopologyBuilder(neo4j=None)
 
     def test_single_cross_service_edge_extracted(self):
@@ -115,11 +119,12 @@ class TestServiceTopologyBuilder:
 
 # ── FaultPropagationMapper Tests ──────────────────────────────
 
-class TestFaultPropagationMapper:
 
+class TestFaultPropagationMapper:
     @pytest.mark.asyncio
     async def test_healthy_trace_returns_empty_cascade(self):
         from graph.fault_propagation import FaultPropagationMapper
+
         mapper = FaultPropagationMapper()
         spans = [
             make_span(span_id="s1", service="api", status="OK"),
@@ -134,11 +139,17 @@ class TestFaultPropagationMapper:
     @pytest.mark.asyncio
     async def test_single_error_span_identified_as_root(self):
         from graph.fault_propagation import FaultPropagationMapper
+
         mapper = FaultPropagationMapper()
         spans = [
             make_span(span_id="s1", service="api", status="OK"),
-            make_span(span_id="s2", parent_span_id="s1", service="payment",
-                      status="ERROR", message="timeout"),
+            make_span(
+                span_id="s2",
+                parent_span_id="s1",
+                service="payment",
+                status="ERROR",
+                message="timeout",
+            ),
         ]
         cascade = await mapper.analyze("trace-single-err", spans)
         assert cascade.root_service == "payment"
@@ -153,13 +164,24 @@ class TestFaultPropagationMapper:
         notification's parent = payment = ERROR → propagated.
         """
         from graph.fault_propagation import FaultPropagationMapper
+
         mapper = FaultPropagationMapper()
         spans = [
             make_span(span_id="s1", service="api", status="OK", started_offset_sec=0),
-            make_span(span_id="s2", parent_span_id="s1", service="payment",
-                      status="ERROR", started_offset_sec=1),
-            make_span(span_id="s3", parent_span_id="s2", service="notification",
-                      status="ERROR", started_offset_sec=2),
+            make_span(
+                span_id="s2",
+                parent_span_id="s1",
+                service="payment",
+                status="ERROR",
+                started_offset_sec=1,
+            ),
+            make_span(
+                span_id="s3",
+                parent_span_id="s2",
+                service="notification",
+                status="ERROR",
+                started_offset_sec=2,
+            ),
         ]
         cascade = await mapper.analyze("trace-cascade", spans)
         assert cascade.root_service == "payment"
@@ -170,6 +192,7 @@ class TestFaultPropagationMapper:
     @pytest.mark.asyncio
     async def test_blame_confidence_increases_with_code_filepath_attr(self):
         from graph.fault_propagation import FaultPropagationMapper
+
         mapper = FaultPropagationMapper()
         spans_no_attr = [
             make_span(span_id="s1", service="api", status="OK"),
@@ -177,8 +200,13 @@ class TestFaultPropagationMapper:
         ]
         spans_with_attr = [
             make_span(span_id="s1", service="api", status="OK"),
-            make_span(span_id="s2", parent_span_id="s1", service="db",
-                      status="ERROR", attrs={"code.filepath": "db/queries.py"}),
+            make_span(
+                span_id="s2",
+                parent_span_id="s1",
+                service="db",
+                status="ERROR",
+                attrs={"code.filepath": "db/queries.py"},
+            ),
         ]
         cascade_no_attr = await mapper.analyze("t1", spans_no_attr)
         cascade_with_attr = await mapper.analyze("t2", spans_with_attr)
@@ -187,6 +215,7 @@ class TestFaultPropagationMapper:
     @pytest.mark.asyncio
     async def test_empty_spans_returns_empty_cascade(self):
         from graph.fault_propagation import FaultPropagationMapper
+
         mapper = FaultPropagationMapper()
         cascade = await mapper.analyze("trace-empty", [])
         assert cascade.root_service == "unknown"
@@ -195,6 +224,7 @@ class TestFaultPropagationMapper:
     @pytest.mark.asyncio
     async def test_fault_cascade_summary_string(self):
         from graph.fault_propagation import FaultCascade
+
         cascade = FaultCascade(
             trace_id="t1",
             root_service="payment-svc",
@@ -217,19 +247,21 @@ class TestFaultPropagationMapper:
 
 # ── Cypher Queries Module Tests ───────────────────────────────
 
-class TestCypherQueries:
 
+class TestCypherQueries:
     def test_all_cypher_templates_importable(self):
         from graph.queries import (
             INDEXES,
             UPSERT_SERVICE,
             UPSERT_SERVICE_CALL_EDGE,
         )
+
         assert "MERGE" in UPSERT_SERVICE
         assert "CALLS" in UPSERT_SERVICE_CALL_EDGE
         assert len(INDEXES) >= 7
 
     def test_indexes_list_contains_service_index(self):
         from graph.queries import INDEXES
+
         service_indexes = [i for i in INDEXES if "Service" in i]
         assert len(service_indexes) >= 1

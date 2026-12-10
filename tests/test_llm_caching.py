@@ -8,6 +8,7 @@ Covers:
   - Cache write failure: gracefully ignored (non-fatal)
   - TTL: cache_ttl param overrides settings default
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -18,9 +19,9 @@ import pytest
 
 
 class TestLLMCacheKey:
-
     def _router(self):
         from config.llm_router import LLMRouter
+
         settings = MagicMock()
         settings.groq_api_key = "gsk_test"
         settings.google_api_key = "gapi_test"
@@ -30,8 +31,7 @@ class TestLLMCacheKey:
         settings.llm_cache_ttl_seconds = 3600
         settings.embedding_model = "all-MiniLM-L6-v2"
         settings.embedding_batch_size = 32
-        with patch("config.llm_router.AsyncOpenAI"), \
-             patch("config.llm_router.genai"):
+        with patch("config.llm_router.AsyncOpenAI"), patch("config.llm_router.genai"):
             return LLMRouter(settings=settings, redis_client=None)
 
     def test_same_prompt_same_key(self):
@@ -59,9 +59,9 @@ class TestLLMCacheKey:
 
 
 class TestLLMCacheHitMiss:
-
     def _router_with_cache(self, redis):
         from config.llm_router import LLMRouter
+
         settings = MagicMock()
         settings.groq_api_key = "gsk_test"
         settings.google_api_key = "gapi_test"
@@ -71,8 +71,7 @@ class TestLLMCacheHitMiss:
         settings.llm_cache_ttl_seconds = 3600
         settings.embedding_model = "all-MiniLM-L6-v2"
         settings.embedding_batch_size = 32
-        with patch("config.llm_router.AsyncOpenAI"), \
-             patch("config.llm_router.genai"):
+        with patch("config.llm_router.AsyncOpenAI"), patch("config.llm_router.genai"):
             return LLMRouter(settings=settings, redis_client=redis)
 
     @pytest.mark.asyncio

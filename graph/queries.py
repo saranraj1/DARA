@@ -327,4 +327,3 @@ MEMORY_GRAPH_INDEXES = [
     "CREATE INDEX fix_template_status IF NOT EXISTS FOR (n:FixTemplate) ON (n.status)",
     "CREATE INDEX code_pattern IF NOT EXISTS FOR (n:CodePattern) ON (n.ast_hash)",
 ]
-

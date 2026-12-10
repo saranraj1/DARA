@@ -26,15 +26,18 @@ class FixerAgent:
         self._repo_path = Path(repo_path).resolve()
         self._prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
 
-    async def generate(self, root_cause: RootCauseResult, bundle: ContextBundle, error: dict) -> Fix:
+    async def generate(
+        self, root_cause: RootCauseResult, bundle: ContextBundle, error: dict
+    ) -> Fix:
         error_class = error.get("error_class", "logic_error")
-        strategy, boost = StrategyRouter.get_strategy_with_boost(
-            error_class, root_cause, bundle
-        )
+        strategy, boost = StrategyRouter.get_strategy_with_boost(error_class, root_cause, bundle)
         boosted_confidence = round(min(1.0, root_cause.confidence + boost), 3)
         logger.info(
             "FixerAgent: strategy=%s boost=+%.2f confidence=%.2f→%.2f",
-            strategy.display_name, boost, root_cause.confidence, boosted_confidence,
+            strategy.display_name,
+            boost,
+            root_cause.confidence,
+            boosted_confidence,
         )
 
         patches: list[PatchFile] = []
@@ -59,10 +62,14 @@ class FixerAgent:
             llm_provider="groq",
         )
 
-
-    async def _fix_file(self, file_path: str, root_cause: RootCauseResult,
-                         bundle: ContextBundle, error: dict,
-                         strategy=None) -> PatchFile | None:
+    async def _fix_file(
+        self,
+        file_path: str,
+        root_cause: RootCauseResult,
+        bundle: ContextBundle,
+        error: dict,
+        strategy=None,
+    ) -> PatchFile | None:
         import asyncio
 
         from patch.workspace_manager import safe_join
@@ -86,9 +93,11 @@ class FixerAgent:
         if strategy is not None:
             prompt = strategy.generate_fix_prompt(bundle, root_cause, error)
         else:
-            sec_block = f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
-            prompt = (self._prompt_template
-                .replace("{{immediate_cause}}", root_cause.immediate_cause)
+            sec_block = (
+                f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
+            )
+            prompt = (
+                self._prompt_template.replace("{{immediate_cause}}", root_cause.immediate_cause)
                 .replace("{{root_cause}}", root_cause.root_cause)
                 .replace("{{suggested_strategy}}", root_cause.suggested_strategy)
                 .replace("{{confidence}}", str(round(root_cause.confidence, 2)))
@@ -97,18 +106,23 @@ class FixerAgent:
                 .replace("{{file_path}}", file_path)
                 .replace("{{file_content}}", original[:6000])
                 .replace("{{erroring_function}}", bundle.erroring_function or "unknown")
-                .replace("{{line_number}}", str(error.get("line_number", "?")))) + sec_block
+                .replace("{{line_number}}", str(error.get("line_number", "?")))
+            ) + sec_block
 
         raw = await self._llm.complete(
             prompt=prompt,
             system="You are a code fixer. Output the complete fixed file then a JSON object.",
-            temperature=0.15, max_tokens=4096, priority="high",
+            temperature=0.15,
+            max_tokens=4096,
+            priority="high",
         )
         return self._parse(raw, file_path, original, root_cause)
 
-    def _parse(self, raw: str, file_path: str, original: str, root_cause: RootCauseResult) -> PatchFile | None:
+    def _parse(
+        self, raw: str, file_path: str, original: str, root_cause: RootCauseResult
+    ) -> PatchFile | None:
         data = self._extract_json(raw)
-        fixed = data.get("fixed_code","")
+        fixed = data.get("fixed_code", "")
         if not fixed:
             m = re.search(r"```(?:python)?\n(.*?)```", raw, re.DOTALL)
             fixed = m.group(1) if m else ""
@@ -117,12 +131,21 @@ class FixerAgent:
             return None
         orig_lines = original.splitlines(keepends=True)
         fixed_lines = fixed.splitlines(keepends=True)
-        diff = list(difflib.unified_diff(orig_lines, fixed_lines,
-                                          fromfile=f"a/{file_path}", tofile=f"b/{file_path}", lineterm=""))
+        diff = list(
+            difflib.unified_diff(
+                orig_lines,
+                fixed_lines,
+                fromfile=f"a/{file_path}",
+                tofile=f"b/{file_path}",
+                lineterm="",
+            )
+        )
         if not diff:
             logger.info("FixerAgent: no diff for %s (already correct?)", file_path)
             return None
-        changed = sum(1 for ln in diff if ln.startswith(("+","-")) and not ln.startswith(("+++","---")))
+        changed = sum(
+            1 for ln in diff if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
+        )
         return PatchFile(
             file_path=file_path,
             unified_diff="\n".join(diff),
@@ -131,7 +154,7 @@ class FixerAgent:
         )
 
     def _extract_json(self, text: str) -> dict:
-        text = re.sub(r"```(?:json)?","",text).strip()
+        text = re.sub(r"```(?:json)?", "", text).strip()
         for pat in [r'\{"fixed_code".*\}', r"\{.*\}"]:
             m = re.search(pat, text, re.DOTALL)
             if m:
@@ -150,8 +173,15 @@ class FixerAgent:
         return "low"
 
     def _empty_fix(self, error: dict, rc: RootCauseResult, strategy_name: str = "none") -> Fix:
-        return Fix(error_id=error.get("id", ""), patches=[], total_files_changed=0,
-                   total_lines_changed=0, fix_explanation="No fix generated",
-                   suggested_tests=[], confidence_retained=0.0,
-                   regression_risk="high", strategy=strategy_name, llm_provider="none")
-
+        return Fix(
+            error_id=error.get("id", ""),
+            patches=[],
+            total_files_changed=0,
+            total_lines_changed=0,
+            fix_explanation="No fix generated",
+            suggested_tests=[],
+            confidence_retained=0.0,
+            regression_risk="high",
+            strategy=strategy_name,
+            llm_provider="none",
+        )

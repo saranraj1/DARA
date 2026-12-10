@@ -36,6 +36,7 @@ Usage (weekly Celery beat or admin API):
     result = await exporter.export(since_timestamp=None, dry_run=False)
     print(result.triple_count, result.minio_path)
 """
+
 from __future__ import annotations
 
 import json
@@ -51,11 +52,12 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ExportResult:
     """Summary of a completed fine-tuning export run."""
+
     run_id: str
     triple_count: int
-    skipped_count: int           # Filtered out by quality gates
+    skipped_count: int  # Filtered out by quality gates
     minio_path: str | None
-    status: str                  # completed | failed | dry_run
+    status: str  # completed | failed | dry_run
     error_message: str | None = None
     started_at: datetime = None
     completed_at: datetime | None = None
@@ -94,6 +96,7 @@ class FineTuningExporter:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -111,7 +114,8 @@ class FineTuningExporter:
         started_at = datetime.now(UTC)
         logger.info(
             "FineTuningExporter: starting export run_id=%s dry_run=%s",
-            run_id[:8], dry_run,
+            run_id[:8],
+            dry_run,
         )
 
         # 1. Record export run start
@@ -134,7 +138,8 @@ class FineTuningExporter:
 
         logger.info(
             "FineTuningExporter: built %d triples, skipped %d (quality filter)",
-            len(triples), skipped,
+            len(triples),
+            skipped,
         )
 
         if dry_run:
@@ -150,8 +155,12 @@ class FineTuningExporter:
 
         if not triples:
             result = ExportResult(
-                run_id=run_id, triple_count=0, skipped_count=skipped,
-                minio_path=None, status="completed", started_at=started_at,
+                run_id=run_id,
+                triple_count=0,
+                skipped_count=skipped,
+                minio_path=None,
+                status="completed",
+                started_at=started_at,
                 completed_at=datetime.now(UTC),
             )
             await self._record_export_complete(run_id, result)
@@ -165,6 +174,7 @@ class FineTuningExporter:
             status = "completed"
             try:
                 from monitoring.metrics import fine_tuning_triples
+
                 fine_tuning_triples.inc(len(triples))
             except Exception:
                 pass
@@ -188,14 +198,13 @@ class FineTuningExporter:
 
     # ── Private helpers ────────────────────────────────────────
 
-    async def _fetch_quality_fixes(
-        self, since: datetime | None = None
-    ) -> list[dict]:
+    async def _fetch_quality_fixes(self, since: datetime | None = None) -> list[dict]:
         """
         Fetch fixes + errors meeting quality thresholds (including auto_merged).
         """
         try:
             from sqlalchemy import text
+
             q = self.QUALITY_THRESHOLDS
             since_clause = ""
             params: dict[str, Any] = {
@@ -246,7 +255,10 @@ class FineTuningExporter:
         try:
             # Quality gate: confidence
             confidence = float(row.get("fix_confidence") or 0)
-            if row.get("fix_confidence") is not None and confidence < self.QUALITY_THRESHOLDS["min_confidence"]:
+            if (
+                row.get("fix_confidence") is not None
+                and confidence < self.QUALITY_THRESHOLDS["min_confidence"]
+            ):
                 return None
 
             # Quality gate: patch size (lines changed within min/max bounds)
@@ -260,7 +272,10 @@ class FineTuningExporter:
                 )
             if lines_changed is not None:
                 lc = int(lines_changed)
-                if lc < self.QUALITY_THRESHOLDS["min_fix_lines"] or lc > self.QUALITY_THRESHOLDS["max_fix_lines"]:
+                if (
+                    lc < self.QUALITY_THRESHOLDS["min_fix_lines"]
+                    or lc > self.QUALITY_THRESHOLDS["max_fix_lines"]
+                ):
                     return None
 
             # Quality gate: fix_explanation has substance
@@ -268,7 +283,10 @@ class FineTuningExporter:
             if not fix_explanation:
                 return None
             if not patch_content and lines_changed is None:
-                if len(fix_explanation.splitlines()) < self.QUALITY_THRESHOLDS["min_fix_lines"] and len(fix_explanation) < 50:
+                if (
+                    len(fix_explanation.splitlines()) < self.QUALITY_THRESHOLDS["min_fix_lines"]
+                    and len(fix_explanation) < 50
+                ):
                     return None
 
             # Build user message (error context)
@@ -284,18 +302,25 @@ class FineTuningExporter:
                 except Exception:
                     root_cause_raw = {"root_cause": root_cause_raw}
 
-            assistant_content = json.dumps({
-                "root_cause": root_cause_raw.get("root_cause", "") if isinstance(root_cause_raw, dict) else str(root_cause_raw),
-                "immediate_cause": root_cause_raw.get("immediate_cause", "") if isinstance(root_cause_raw, dict) else "",
-                "fix_explanation": fix_explanation,
-                "strategy": row.get("strategy_used", "unknown"),
-                "confidence": confidence,
-            }, ensure_ascii=False)
+            assistant_content = json.dumps(
+                {
+                    "root_cause": root_cause_raw.get("root_cause", "")
+                    if isinstance(root_cause_raw, dict)
+                    else str(root_cause_raw),
+                    "immediate_cause": root_cause_raw.get("immediate_cause", "")
+                    if isinstance(root_cause_raw, dict)
+                    else "",
+                    "fix_explanation": fix_explanation,
+                    "strategy": row.get("strategy_used", "unknown"),
+                    "confidence": confidence,
+                },
+                ensure_ascii=False,
+            )
 
             return {
                 "messages": [
                     {"role": "system", "content": self.SYSTEM_PROMPT},
-                    {"role": "user",   "content": error_context},
+                    {"role": "user", "content": error_context},
                     {"role": "assistant", "content": assistant_content},
                 ],
                 "metadata": {
@@ -305,7 +330,9 @@ class FineTuningExporter:
                     "strategy": row.get("strategy_used", "unknown"),
                     "outcome": row.get("outcome", "accepted"),
                     "error_id": str(row.get("error_id", "")),
-                    "pipeline_at": row.get("pipeline_at").isoformat() if row.get("pipeline_at") else None,
+                    "pipeline_at": row.get("pipeline_at").isoformat()
+                    if row.get("pipeline_at")
+                    else None,
                     "dara_version": "phase3",
                 },
             }
@@ -338,11 +365,18 @@ class FineTuningExporter:
         Auto-creates bucket if missing.
         """
         from config.settings import get_settings
+
         settings = get_settings()
         bucket = getattr(settings, "minio_bucket", "dara-training-data")
-        raw_endpoint = getattr(settings, "minio_url", None) or getattr(settings, "minio_endpoint", None)
-        access_key = getattr(settings, "minio_root_user", None) or getattr(settings, "minio_access_key", None)
-        secret_key = getattr(settings, "minio_root_password", None) or getattr(settings, "minio_secret_key", None)
+        raw_endpoint = getattr(settings, "minio_url", None) or getattr(
+            settings, "minio_endpoint", None
+        )
+        access_key = getattr(settings, "minio_root_user", None) or getattr(
+            settings, "minio_access_key", None
+        )
+        secret_key = getattr(settings, "minio_root_password", None) or getattr(
+            settings, "minio_secret_key", None
+        )
 
         if not raw_endpoint or not access_key or not secret_key:
             raise ValueError(
@@ -357,9 +391,9 @@ class FineTuningExporter:
         filename = f"dara_triples_{date_str}_{run_id[:8]}.jsonl"
 
         # Build JSONL content
-        jsonl_content = "\n".join(
-            json.dumps(t, ensure_ascii=False) for t in triples
-        ).encode("utf-8")
+        jsonl_content = "\n".join(json.dumps(t, ensure_ascii=False) for t in triples).encode(
+            "utf-8"
+        )
 
         try:
             import io
@@ -380,12 +414,15 @@ class FineTuningExporter:
                 content_type="application/jsonl",
             )
             minio_path = f"s3://{bucket}/{filename}"
-            logger.info("FineTuningExporter: uploaded %s (%d bytes)", minio_path, len(jsonl_content))
+            logger.info(
+                "FineTuningExporter: uploaded %s (%d bytes)", minio_path, len(jsonl_content)
+            )
             return minio_path
 
         except ImportError:
             # minio package not installed — save locally as fallback
             import os
+
             fallback_dir = "exports"
             os.makedirs(fallback_dir, exist_ok=True)
             fallback_path = os.path.join(fallback_dir, filename)
@@ -400,6 +437,7 @@ class FineTuningExporter:
         """Create ExportRun row with status='running'."""
         try:
             from storage.models import ExportRun
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 row = ExportRun(
@@ -420,6 +458,7 @@ class FineTuningExporter:
             from sqlalchemy import update
 
             from storage.models import ExportRun
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 await sess.execute(

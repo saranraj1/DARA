@@ -3,6 +3,7 @@ DARA — Per-Key Rate Limiting Middleware
 ======================================
 Sliding window rate limiter using shared Redis client INCR + EXPIRE.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +19,15 @@ from config.settings import get_settings
 logger = logging.getLogger(__name__)
 
 DEV_TOKENS = {"dara-dev-token", "dara-test-token"}
-EXEMPT_PATHS = {"/health", "/health/ready", "/metrics", "/api/v1/metrics", "/docs", "/openapi.json", "/redoc"}
+EXEMPT_PATHS = {
+    "/health",
+    "/health/ready",
+    "/metrics",
+    "/api/v1/metrics",
+    "/docs",
+    "/openapi.json",
+    "/redoc",
+}
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

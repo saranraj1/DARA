@@ -89,9 +89,9 @@ services:
       NEO4J_AUTH: neo4j/dara_dev
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
-      NEO4J_server_memory_heap_initial__size: 512m
-      NEO4J_server_memory_heap_max__size: 1G
-      NEO4J_server_memory_pagecache_size: 512m
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
     ports:
       - "7474:7474"
       - "7687:7687"
@@ -245,6 +245,7 @@ services:
 
   # ── DARA Alembic Database Migrations ───────────────────────
   migrate:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -273,6 +274,7 @@ services:
 
   # ── DARA FastAPI Backend ──────────────────────────────────
   api:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -295,6 +297,9 @@ services:
       MINIO_ROOT_USER: dara
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      HF_HOME: /home/dara/.cache/huggingface
+      TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-local}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
@@ -303,10 +308,15 @@ services:
       GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
+    group_add:
+      - "${DOCKER_GID:-0}"
     ports:
       - "8000:8000"
     volumes:
       - repo_mirrors:/var/lib/dara/repos
+      - hf_cache:/home/dara/.cache/huggingface
+      - ./.dara_sandbox:/var/lib/dara/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -322,13 +332,14 @@ services:
 
   # ── DARA Celery Worker ────────────────────────────────────
   celery_worker:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
     container_name: dara_celery_worker
     profiles: ["app"]
     <<: [*restart-policy, *default-logging]
-    command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--loglevel=info"]
+    command: ["celery", "-A", "workers.main", "worker", "-Q", "dara:analysis,dara:indexing,dara:maintenance", "--concurrency=${CELERY_CONCURRENCY:-1}", "--loglevel=info"]
     env_file:
       - path: .env
         required: false
@@ -344,6 +355,9 @@ services:
       MINIO_ROOT_USER: dara
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
+      SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      HF_HOME: /home/dara/.cache/huggingface
+      TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-local}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-stub-google-key}
@@ -352,8 +366,13 @@ services:
       GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-67890}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-xoxb-dev-placeholder}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-dev-slack-secret}
+    group_add:
+      - "${DOCKER_GID:-0}"
     volumes:
       - repo_mirrors:/var/lib/dara/repos
+      - hf_cache:/home/dara/.cache/huggingface
+      - ./.dara_sandbox:/var/lib/dara/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -362,14 +381,15 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "celery -A workers.main inspect ping -d celery@$$HOSTNAME --timeout 5 || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import os, pathlib, redis; assert any('celery' in p.read_text(errors='ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline')); assert redis.from_url(os.environ['REDIS_URL']).ping()\" || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s
+      start_period: 30s
 
   # ── DARA Celery Beat Scheduler ────────────────────────────
   celery_beat:
+    image: dara-api:latest
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -410,6 +430,7 @@ services:
 
   # ── DARA Admin Frontend ───────────────────────────────────
   artisan-admin:
+    image: dara-admin-ui:latest
     build:
       context: ./artisan-admin
       dockerfile: Dockerfile
@@ -433,6 +454,7 @@ volumes:
   prometheus_data:
   grafana_data:
   repo_mirrors:
+  hf_cache:
 
 networks:
   default:

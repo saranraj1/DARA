@@ -178,7 +178,9 @@ class TestRunner:
             env=safe_env,
         )
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        return self._parse_report(report_path, elapsed_ms, proc.stdout + proc.stderr, proc.returncode)
+        return self._parse_report(
+            report_path, elapsed_ms, proc.stdout + proc.stderr, proc.returncode
+        )
 
     def _parse_report(
         self,

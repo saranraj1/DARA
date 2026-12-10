@@ -18,6 +18,7 @@ htmlcov/
 coverage.xml
 
 # Temp / scratch
+.dara_sandbox/
 verify_server.py
 *.log
 

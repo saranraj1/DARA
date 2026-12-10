@@ -1,4 +1,5 @@
 """DARA — Metrics router: Prometheus scrape endpoint + JSON summary for Grafana."""
+
 from fastapi import APIRouter, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
@@ -21,8 +22,6 @@ async def metrics_summary() -> dict:
     """JSON stats for Grafana dashboard or quick health check."""
     stats = await get_postgres().get_pipeline_stats()
     acceptance_rate = (
-        stats["accepted_fixes"] / stats["total_fixes"]
-        if stats["total_fixes"] > 0
-        else 0.0
+        stats["accepted_fixes"] / stats["total_fixes"] if stats["total_fixes"] > 0 else 0.0
     )
     return {**stats, "acceptance_rate": round(acceptance_rate, 3)}

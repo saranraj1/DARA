@@ -27,6 +27,7 @@ Usage:
     )
     # result.author_email, result.commit_sha, result.blame_confidence
 """
+
 from __future__ import annotations
 
 import logging
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BlameResult:
     """Structured output from BlameAttributionEngine."""
+
     service_name: str
     commit_sha: str | None
     commit_sha_short: str | None
@@ -47,19 +49,21 @@ class BlameResult:
     commit_message: str | None
     committed_at: datetime | None
     deployed_at: datetime | None
-    hours_before_error: float | None        # How long between deploy and error
+    hours_before_error: float | None  # How long between deploy and error
     file_path: str | None
     blame_line: int | None
-    blame_confidence: float               # 0.0–1.0
+    blame_confidence: float  # 0.0–1.0
     confidence_reasons: list[str]
     deploy_found: bool = False
-    blame_method: str = "unknown"         # deploy_correlation | git_blame | commit_history
+    blame_method: str = "unknown"  # deploy_correlation | git_blame | commit_history
 
     @property
     def summary(self) -> str:
         if not self.commit_sha:
             return f"[{self.service_name}] No blame identified (confidence=0.0)"
-        hours = f"{self.hours_before_error:.1f}h before" if self.hours_before_error else "unknown time"
+        hours = (
+            f"{self.hours_before_error:.1f}h before" if self.hours_before_error else "unknown time"
+        )
         return (
             f"[{self.service_name}] {self.author_name or self.author_email} "
             f"({self.commit_sha_short}) deployed {hours} error — "
@@ -88,6 +92,7 @@ class BlameAttributionEngine:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -143,7 +148,9 @@ class BlameAttributionEngine:
                     )
                 elif hours_before <= 72:
                     confidence += 0.10
-                    reasons.append(f"Deploy was {hours_before:.1f}h before error — moderate suspicion")
+                    reasons.append(
+                        f"Deploy was {hours_before:.1f}h before error — moderate suspicion"
+                    )
             blame_method = "deploy_correlation"
 
         # Step 2: Enrich with GitHub commit details
@@ -155,16 +162,12 @@ class BlameAttributionEngine:
                 commit_message = gh_info.get("message")
                 committed_at = gh_info.get("committed_at")
                 confidence += 0.15
-                reasons.append(
-                    f"Commit verified on GitHub: {author_name} <{author_email}>"
-                )
+                reasons.append(f"Commit verified on GitHub: {author_name} <{author_email}>")
                 blame_method = "deploy_correlation+github"
 
         # Step 3: Git blame enhancement (if file_path and line_number known)
         if file_path and line_number and self._token and repo_full_name and not commit_sha:
-            blame_info = await self._git_blame(
-                repo_full_name, file_path, line_number
-            )
+            blame_info = await self._git_blame(repo_full_name, file_path, line_number)
             if blame_info:
                 commit_sha = blame_info.get("commit_sha")
                 author_email = blame_info.get("email")
@@ -203,12 +206,11 @@ class BlameAttributionEngine:
 
     # ── Private helpers ────────────────────────────────────────
 
-    async def _fetch_commit_from_github(
-        self, repo_full_name: str, commit_sha: str
-    ) -> dict | None:
+    async def _fetch_commit_from_github(self, repo_full_name: str, commit_sha: str) -> dict | None:
         """Fetch commit author details from GitHub."""
         try:
             import httpx
+
             url = f"https://api.github.com/repos/{repo_full_name}/commits/{commit_sha}"
             headers = {
                 "Authorization": f"Bearer {self._token}",
@@ -227,13 +229,13 @@ class BlameAttributionEngine:
                     "message": commit_data.get("message", "")[:200],
                     "committed_at": datetime.fromisoformat(
                         author_data.get("date", "").replace("Z", "+00:00")
-                    ) if author_data.get("date") else None,
+                    )
+                    if author_data.get("date")
+                    else None,
                     "login": gh_author.get("login"),
                 }
         except Exception as e:
-            logger.warning(
-                "BlameAttribution: GitHub commit fetch failed %s: %s", commit_sha[:8], e
-            )
+            logger.warning("BlameAttribution: GitHub commit fetch failed %s: %s", commit_sha[:8], e)
         return None
 
     async def _git_blame(
@@ -247,6 +249,7 @@ class BlameAttributionEngine:
             return None
         try:
             import httpx
+
             query = """
             query($owner: String!, $name: String!, $path: String!) {
               repository(owner: $owner, name: $name) {
@@ -268,7 +271,10 @@ class BlameAttributionEngine:
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.post(
                     "https://api.github.com/graphql",
-                    json={"query": query, "variables": {"owner": owner, "name": repo, "path": file_path}},
+                    json={
+                        "query": query,
+                        "variables": {"owner": owner, "name": repo, "path": file_path},
+                    },
                     headers={"Authorization": f"Bearer {self._token}"},
                 )
             if resp.status_code != 200:

@@ -2,6 +2,7 @@
 Unit tests: patch/applier.py (Week 6)
 Tests patch application to temp directory in safe mode.
 """
+
 import difflib
 import sys
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, ".")
 @pytest.fixture
 def applier():
     from patch.applier import PatchApplier
+
     return PatchApplier(repo_path=".")
 
 
@@ -29,16 +31,20 @@ def dummy_patch_file(tmp_path):
 def make_patch_obj(file_path: str, orig: str, fixed: str):
     """Build a minimal PatchFile-like object from two code strings."""
     from api.models.agent_schemas import PatchFile
-    diff_lines = list(difflib.unified_diff(
-        orig.splitlines(keepends=True),
-        fixed.splitlines(keepends=True),
-        fromfile=f"a/{file_path}",
-        tofile=f"b/{file_path}",
-        lineterm="",
-    ))
+
+    diff_lines = list(
+        difflib.unified_diff(
+            orig.splitlines(keepends=True),
+            fixed.splitlines(keepends=True),
+            fromfile=f"a/{file_path}",
+            tofile=f"b/{file_path}",
+            lineterm="",
+        )
+    )
     diff = "\n".join(diff_lines)
-    changed = sum(1 for ln in diff_lines if ln.startswith(("+", "-"))
-                  and not ln.startswith(("+++", "---")))
+    changed = sum(
+        1 for ln in diff_lines if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
+    )
     return PatchFile(
         file_path=file_path,
         unified_diff=diff,
@@ -48,7 +54,6 @@ def make_patch_obj(file_path: str, orig: str, fixed: str):
 
 
 class TestPatchApplier:
-
     @pytest.mark.asyncio
     async def test_empty_patches_returns_failure(self, applier):
         result = await applier.apply([])
@@ -58,8 +63,10 @@ class TestPatchApplier:
     @pytest.mark.asyncio
     async def test_patch_with_empty_diff_returns_failure(self, applier):
         from api.models.agent_schemas import PatchFile
-        p = PatchFile(file_path="x.py", unified_diff="",
-                      lines_changed=0, change_description="empty")
+
+        p = PatchFile(
+            file_path="x.py", unified_diff="", lines_changed=0, change_description="empty"
+        )
         result = await applier.apply([p])
         assert not result.success
 
@@ -90,6 +97,7 @@ class TestPatchApplier:
         assert backup_dir is not None
         assert (backup_dir / "storage/postgres.py").exists()
         import shutil
+
         shutil.rmtree(tmp_dir)
         shutil.rmtree(backup_dir)
 
@@ -98,12 +106,14 @@ class TestPatchApplier:
         tmp_dir, backup_dir = applier._copy_to_temp(Path("."), ["totally/fake/file.py"])
         assert (tmp_dir / "totally/fake/file.py").exists()
         import shutil
+
         shutil.rmtree(tmp_dir)
         shutil.rmtree(backup_dir)
 
     @pytest.mark.asyncio
     async def test_validate_safe_code_passes(self, applier):
         import shutil
+
         td = Path(tempfile.mkdtemp())
         (td / "safe.py").write_text("def add(a, b):\n    return a + b\n")
         passed, findings = applier._validate(td, ["safe.py"])
@@ -113,6 +123,7 @@ class TestPatchApplier:
     @pytest.mark.asyncio
     async def test_validate_syntax_error_fails(self, applier):
         import shutil
+
         td = Path(tempfile.mkdtemp())
         (td / "broken.py").write_text("def broken(\n    pass\n")
         passed, findings = applier._validate(td, ["broken.py"])
@@ -125,10 +136,16 @@ class TestPatchApplier:
         import shutil
 
         from patch.applier import PatchResult
+
         td = Path(tempfile.mkdtemp())
         (td / "out.py").write_text("x = 42\n")
-        res = PatchResult(success=True, temp_dir=str(td), files_modified=["out.py"],
-                          validation_passed=True, ruff_errors=[])
+        res = PatchResult(
+            success=True,
+            temp_dir=str(td),
+            files_modified=["out.py"],
+            validation_passed=True,
+            ruff_errors=[],
+        )
         content = applier.get_patched_content(res, "out.py")
         assert content == "x = 42\n"
         shutil.rmtree(td)
@@ -136,33 +153,38 @@ class TestPatchApplier:
     @pytest.mark.asyncio
     async def test_get_patched_content_failed_result(self, applier):
         from patch.applier import PatchResult
-        res = PatchResult(success=False, temp_dir=None, files_modified=[],
-                          validation_passed=False, ruff_errors=[])
+
+        res = PatchResult(
+            success=False, temp_dir=None, files_modified=[], validation_passed=False, ruff_errors=[]
+        )
         content = applier.get_patched_content(res, "any.py")
         assert content is None
 
 
 class TestGitCommitter:
-
     def test_git_available(self):
         from patch.git_committer import GitCommitter
+
         g = GitCommitter(".")
         assert g._git_available()
 
     def test_build_commit_message(self):
         from patch.git_committer import GitCommitter
+
         g = GitCommitter(".")
         msg = g._build_commit_message(
-            "abc12345", "AttributeError",
+            "abc12345",
+            "AttributeError",
             "Fixed null check in session module",
             ["auth/session.py", "auth/cache.py"],
         )
         assert "fix(attributeerror):" in msg
         assert "abc12345" in msg
         assert "DARA" in msg
-        assert "session.py" in msg   # basename only (Path.name)
+        assert "session.py" in msg  # basename only (Path.name)
 
     def test_is_git_repo(self):
         from patch.git_committer import GitCommitter
+
         GitCommitter(".")
         assert (Path(".") / ".git").exists()

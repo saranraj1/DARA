@@ -31,6 +31,7 @@ Usage (2-minute Celery beat):
     detector = AnomalyDetector(postgres=..., slack_token=...)
     alerts = await detector.run_full_scan()
 """
+
 from __future__ import annotations
 
 import logging
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BaselineStats:
     """24h historical baseline for a service+metric."""
+
     service_name: str
     metric_name: str
     mean: float
@@ -59,14 +61,15 @@ class BaselineStats:
 @dataclass
 class AnomalyAlertData:
     """Detected anomaly before Postgres persistence."""
+
     service_name: str
-    alert_type: str              # latency_spike | error_rate_surge | volume_drop
+    alert_type: str  # latency_spike | error_rate_surge | volume_drop
     metric_name: str
     current_value: float
     baseline_value: float
     z_score: float
     threshold: float = 3.0
-    severity: str = "warning"    # warning | critical
+    severity: str = "warning"  # warning | critical
     triggered_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     metadata: dict = field(default_factory=dict)
 
@@ -81,11 +84,11 @@ class AnomalyDetector:
     Runs on a 2-minute Celery beat schedule.
     """
 
-    DEFAULT_THRESHOLD: float = 3.0    # z-score to trigger warning
-    CRITICAL_THRESHOLD: float = 5.0   # z-score for critical severity
-    LATENCY_WINDOW_MIN: int = 15      # Window for latency spike detection
-    ERROR_RATE_WINDOW_MIN: int = 5    # Window for error rate surge
-    VOLUME_WINDOW_MIN: int = 10       # Window for volume drop
+    DEFAULT_THRESHOLD: float = 3.0  # z-score to trigger warning
+    CRITICAL_THRESHOLD: float = 5.0  # z-score for critical severity
+    LATENCY_WINDOW_MIN: int = 15  # Window for latency spike detection
+    ERROR_RATE_WINDOW_MIN: int = 5  # Window for error rate surge
+    VOLUME_WINDOW_MIN: int = 10  # Window for volume drop
 
     def __init__(self, postgres=None, slack_notifier=None) -> None:
         self._postgres = postgres
@@ -95,6 +98,7 @@ class AnomalyDetector:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -117,7 +121,8 @@ class AnomalyDetector:
         if all_alerts:
             logger.info(
                 "AnomalyDetector: detected %d anomalies across %d services",
-                len(all_alerts), len(services),
+                len(all_alerts),
+                len(services),
             )
         return all_alerts
 
@@ -326,6 +331,7 @@ class AnomalyDetector:
         sql = sql_map.get(metric_name, sql_map["avg_latency_ms"])
         try:
             from sqlalchemy import text
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 row = (await sess.execute(text(sql), {"service": service})).one_or_none()
@@ -339,12 +345,16 @@ class AnomalyDetector:
                     )
         except Exception as e:
             logger.debug("_baseline(%s, %s): %s", service, metric_name, e)
-        return BaselineStats(service_name=service, metric_name=metric_name,
-                             mean=0.0, stddev=0.0, sample_count=0)
+        return BaselineStats(
+            service_name=service, metric_name=metric_name, mean=0.0, stddev=0.0, sample_count=0
+        )
 
-    async def _scalar_query(self, sql_primary: str, sql_fallback: str, params: dict) -> float | None:
+    async def _scalar_query(
+        self, sql_primary: str, sql_fallback: str, params: dict
+    ) -> float | None:
         """Try primary SQL, fall back if time_bucket unavailable."""
         from sqlalchemy import text
+
         pg = self._get_pg()
         for sql in (sql_primary, sql_fallback):
             try:
@@ -378,13 +388,17 @@ class AnomalyDetector:
             z_score=round(z_score, 3),
             threshold=self.DEFAULT_THRESHOLD,
             severity=severity,
-            metadata={"baseline_stddev": round(baseline.stddev, 4), "sample_count": baseline.sample_count},
+            metadata={
+                "baseline_stddev": round(baseline.stddev, 4),
+                "sample_count": baseline.sample_count,
+            },
         )
 
     async def _persist_alert(self, alert: AnomalyAlertData) -> None:
         """Write AnomalyAlert to Postgres."""
         try:
             from storage.models import AnomalyAlert
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 row = AnomalyAlert(
@@ -408,6 +422,7 @@ class AnomalyDetector:
         """Update Prometheus gauges and counters."""
         try:
             from monitoring.metrics import anomalies_detected, anomaly_score
+
             anomaly_score.labels(
                 service=alert.service_name,
                 metric=alert.metric_name,
@@ -436,6 +451,7 @@ class AnomalyDetector:
                 await self._slack.send_text(msg)
             else:
                 from output.slack_notifier import get_slack_notifier
+
                 slack = get_slack_notifier()
                 if slack:
                     await slack.send_text(msg)
@@ -455,15 +471,20 @@ class AnomalyDetector:
         """Get distinct service names from recent traces."""
         try:
             from sqlalchemy import text
+
             pg = self._get_pg()
             async with pg.session() as sess:
-                rows = (await sess.execute(text("""
+                rows = (
+                    await sess.execute(
+                        text("""
                     SELECT DISTINCT service_name
                     FROM distributed_traces
                     WHERE started_at > NOW() - INTERVAL '1 hour'
                     ORDER BY service_name
                     LIMIT 50
-                """))).all()
+                """)
+                    )
+                ).all()
             return [r[0] for r in rows]
         except Exception:
             return []
@@ -472,5 +493,6 @@ class AnomalyDetector:
 async def _gather_safe(*coros):
     """Gather coroutines without propagating exceptions."""
     import asyncio
+
     results = await asyncio.gather(*coros, return_exceptions=True)
     return [r if not isinstance(r, Exception) else None for r in results]

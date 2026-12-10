@@ -14,6 +14,7 @@ ALL DB calls are mocked — no infrastructure required.
 
 Coverage target: 70%+ on agents/ module.
 """
+
 from __future__ import annotations
 
 import json
@@ -26,20 +27,25 @@ from context.builder import ContextBundle
 
 # ─────────────────────────── Fixtures ────────────────────────────────────────
 
+
 @pytest.fixture
 def mock_llm():
     """AsyncMock LLM router that returns configurable JSON responses."""
     llm = AsyncMock()
-    llm.complete = AsyncMock(return_value=json.dumps({
-        "immediate_cause": "x._store is None",
-        "root_cause": "The cache object is initialised lazily but never guarded against None",
-        "contributing_factors": ["missing null check", "no defensive initialisation"],
-        "confidence": 0.87,
-        "evidence_quality": "high",
-        "files_to_change": ["auth/cache.py"],
-        "suggested_strategy": "llm_single_file",
-        "reasoning_trace": "step 1: identified None dereference",
-    }))
+    llm.complete = AsyncMock(
+        return_value=json.dumps(
+            {
+                "immediate_cause": "x._store is None",
+                "root_cause": "The cache object is initialised lazily but never guarded against None",
+                "contributing_factors": ["missing null check", "no defensive initialisation"],
+                "confidence": 0.87,
+                "evidence_quality": "high",
+                "files_to_change": ["auth/cache.py"],
+                "suggested_strategy": "llm_single_file",
+                "reasoning_trace": "step 1: identified None dereference",
+            }
+        )
+    )
     return llm
 
 
@@ -112,12 +118,17 @@ def sample_fix() -> Fix:
 
 # ─────────────────────────── DebuggerAgent ────────────────────────────────────
 
+
 class TestDebuggerAgent:
     """Tests for DebuggerAgent.analyze() with mocked LLM."""
 
     def _make_agent(self, llm):
-        with patch("pathlib.Path.read_text", return_value="{{error_class}} {{message}} {{stack_trace}} {{erroring_code}} {{related_functions}} {{recent_commits}} {{similar_past_bugs}} {{blame_info}} {{file_path}} {{line_number}} {{service}} {{severity}} {{commit_sha}} {{branch}}"):
+        with patch(
+            "pathlib.Path.read_text",
+            return_value="{{error_class}} {{message}} {{stack_trace}} {{erroring_code}} {{related_functions}} {{recent_commits}} {{similar_past_bugs}} {{blame_info}} {{file_path}} {{line_number}} {{service}} {{severity}} {{commit_sha}} {{branch}}",
+        ):
             from agents.debugger import DebuggerAgent
+
             return DebuggerAgent(llm_router=llm)
 
     @pytest.mark.asyncio
@@ -132,34 +143,45 @@ class TestDebuggerAgent:
 
     @pytest.mark.asyncio
     async def test_analyze_confidence_clamped_to_0_1(self, mock_llm, sample_bundle, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "confidence": 99.9,  # Invalid — should be clamped
-            "immediate_cause": "x", "root_cause": "y",
-            "contributing_factors": [],
-            "evidence_quality": "low",
-            "files_to_change": [],
-            "suggested_strategy": "human_escalation",
-            "reasoning_trace": "",
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "confidence": 99.9,  # Invalid — should be clamped
+                "immediate_cause": "x",
+                "root_cause": "y",
+                "contributing_factors": [],
+                "evidence_quality": "low",
+                "files_to_change": [],
+                "suggested_strategy": "human_escalation",
+                "reasoning_trace": "",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.analyze(sample_bundle, sample_error)
         assert result.confidence <= 1.0
 
     @pytest.mark.asyncio
     async def test_analyze_invalid_strategy_falls_back(self, mock_llm, sample_bundle, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "confidence": 0.7, "immediate_cause": "x", "root_cause": "y",
-            "contributing_factors": [], "evidence_quality": "low",
-            "files_to_change": [], "suggested_strategy": "totally_invalid_strategy",
-            "reasoning_trace": "",
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "confidence": 0.7,
+                "immediate_cause": "x",
+                "root_cause": "y",
+                "contributing_factors": [],
+                "evidence_quality": "low",
+                "files_to_change": [],
+                "suggested_strategy": "totally_invalid_strategy",
+                "reasoning_trace": "",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.analyze(sample_bundle, sample_error)
         # Invalid strategy must fall back to llm_single_file
         assert result.suggested_strategy == "llm_single_file"
 
     @pytest.mark.asyncio
-    async def test_analyze_malformed_json_uses_defaults(self, mock_llm, sample_bundle, sample_error):
+    async def test_analyze_malformed_json_uses_defaults(
+        self, mock_llm, sample_bundle, sample_error
+    ):
         mock_llm.complete.return_value = "Not JSON at all {{broken"
         agent = self._make_agent(mock_llm)
         result = await agent.analyze(sample_bundle, sample_error)
@@ -171,12 +193,18 @@ class TestDebuggerAgent:
     async def test_analyze_uses_file_path_when_no_files_to_change(
         self, mock_llm, sample_bundle, sample_error
     ):
-        mock_llm.complete.return_value = json.dumps({
-            "confidence": 0.7, "immediate_cause": "x", "root_cause": "y",
-            "contributing_factors": [], "evidence_quality": "low",
-            "files_to_change": [],  # Empty — should fall back to error.file_path
-            "suggested_strategy": "llm_single_file", "reasoning_trace": "",
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "confidence": 0.7,
+                "immediate_cause": "x",
+                "root_cause": "y",
+                "contributing_factors": [],
+                "evidence_quality": "low",
+                "files_to_change": [],  # Empty — should fall back to error.file_path
+                "suggested_strategy": "llm_single_file",
+                "reasoning_trace": "",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.analyze(sample_bundle, sample_error)
         assert "auth/cache.py" in result.files_to_change
@@ -189,12 +217,18 @@ class TestDebuggerAgent:
 
     @pytest.mark.asyncio
     async def test_analyze_low_confidence_is_valid(self, mock_llm, sample_bundle, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "confidence": 0.1, "immediate_cause": "unknown", "root_cause": "unclear",
-            "contributing_factors": [], "evidence_quality": "low",
-            "files_to_change": [], "suggested_strategy": "human_escalation",
-            "reasoning_trace": "",
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "confidence": 0.1,
+                "immediate_cause": "unknown",
+                "root_cause": "unclear",
+                "contributing_factors": [],
+                "evidence_quality": "low",
+                "files_to_change": [],
+                "suggested_strategy": "human_escalation",
+                "reasoning_trace": "",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.analyze(sample_bundle, sample_error)
         assert result.confidence == 0.1
@@ -203,29 +237,40 @@ class TestDebuggerAgent:
 
 # ─────────────────────────── FixerAgent ──────────────────────────────────────
 
+
 class TestFixerAgent:
     """Tests for FixerAgent.generate() with mocked LLM."""
 
     def _make_agent(self, llm):
-        with patch("pathlib.Path.read_text", return_value="{{error_class}} {{files_to_change}} {{erroring_code}}"):
+        with patch(
+            "pathlib.Path.read_text",
+            return_value="{{error_class}} {{files_to_change}} {{erroring_code}}",
+        ):
             from agents.fixer import FixerAgent
+
             return FixerAgent(llm_router=llm)
 
     @pytest.mark.asyncio
-    async def test_generate_returns_fix(self, mock_llm, sample_root_cause, sample_bundle, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "files": [{
-                "file_path": "auth/cache.py",
-                "fixed_code": "def get(self, key):\n    if self._store is None: return None\n    return self._store.get(key)",
-                "change_description": "Add null guard",
-                "lines_changed": 1,
-            }],
-            "fix_explanation": "Added null guard for _store attribute",
-            "suggested_tests": ["test_cache_none"],
-            "confidence_retained": 0.87,
-            "regression_risk": "low",
-            "strategy": "llm_single_file",
-        })
+    async def test_generate_returns_fix(
+        self, mock_llm, sample_root_cause, sample_bundle, sample_error
+    ):
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "files": [
+                    {
+                        "file_path": "auth/cache.py",
+                        "fixed_code": "def get(self, key):\n    if self._store is None: return None\n    return self._store.get(key)",
+                        "change_description": "Add null guard",
+                        "lines_changed": 1,
+                    }
+                ],
+                "fix_explanation": "Added null guard for _store attribute",
+                "suggested_tests": ["test_cache_none"],
+                "confidence_retained": 0.87,
+                "regression_risk": "low",
+                "strategy": "llm_single_file",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.generate(sample_root_cause, sample_bundle, sample_error)
         assert isinstance(result, Fix)
@@ -233,15 +278,19 @@ class TestFixerAgent:
         assert result.confidence_retained <= 1.0
 
     @pytest.mark.asyncio
-    async def test_generate_regression_risk_valid(self, mock_llm, sample_root_cause, sample_bundle, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "files": [],
-            "fix_explanation": "x",
-            "suggested_tests": [],
-            "confidence_retained": 0.5,
-            "regression_risk": "medium",
-            "strategy": "llm_multi_file",
-        })
+    async def test_generate_regression_risk_valid(
+        self, mock_llm, sample_root_cause, sample_bundle, sample_error
+    ):
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "files": [],
+                "fix_explanation": "x",
+                "suggested_tests": [],
+                "confidence_retained": 0.5,
+                "regression_risk": "medium",
+                "strategy": "llm_multi_file",
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.generate(sample_root_cause, sample_bundle, sample_error)
         assert result.regression_risk in ("low", "medium", "high", "unknown")
@@ -259,25 +308,29 @@ class TestFixerAgent:
 
 # ─────────────────────────── ReviewerAgent ────────────────────────────────────
 
+
 class TestReviewerAgent:
     """Tests for ReviewerAgent.review() with mocked LLM."""
 
     def _make_agent(self, llm):
         with patch("pathlib.Path.read_text", return_value="{{patch_content}} {{fix_explanation}}"):
             from agents.reviewer import ReviewerAgent
+
             return ReviewerAgent(llm_router=llm)
 
     @pytest.mark.asyncio
     async def test_review_approve_path(self, mock_llm, sample_fix, sample_root_cause, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "quality_score": 0.92,
-            "correctness_passes": True,
-            "security_passes": True,
-            "overall_recommendation": "approve",
-            "rejection_reason": None,
-            "reviewer_notes": "Clean, minimal, correct fix.",
-            "issues": [],
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "quality_score": 0.92,
+                "correctness_passes": True,
+                "security_passes": True,
+                "overall_recommendation": "approve",
+                "rejection_reason": None,
+                "reviewer_notes": "Clean, minimal, correct fix.",
+                "issues": [],
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.review(sample_fix, sample_root_cause, sample_error)
         assert isinstance(result, ReviewResult)
@@ -288,15 +341,17 @@ class TestReviewerAgent:
 
     @pytest.mark.asyncio
     async def test_review_reject_path(self, mock_llm, sample_fix, sample_root_cause, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "quality_score": 0.3,
-            "correctness_passes": False,
-            "security_passes": True,
-            "overall_recommendation": "reject",
-            "rejection_reason": "Fix does not address root cause",
-            "reviewer_notes": "The null guard is added in the wrong layer.",
-            "issues": ["Wrong layer", "Missing test"],
-        })
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "quality_score": 0.3,
+                "correctness_passes": False,
+                "security_passes": True,
+                "overall_recommendation": "reject",
+                "rejection_reason": "Fix does not address root cause",
+                "reviewer_notes": "The null guard is added in the wrong layer.",
+                "issues": ["Wrong layer", "Missing test"],
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.review(sample_fix, sample_root_cause, sample_error)
         assert result.overall_recommendation == "reject"
@@ -304,28 +359,39 @@ class TestReviewerAgent:
         assert len(result.issues) > 0
 
     @pytest.mark.asyncio
-    async def test_review_approve_with_comments(self, mock_llm, sample_fix, sample_root_cause, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "quality_score": 0.75,
-            "correctness_passes": True,
-            "security_passes": True,
-            "overall_recommendation": "approve_with_comments",
-            "rejection_reason": None,
-            "reviewer_notes": "Mostly correct but could use a test.",
-            "issues": ["Missing unit test"],
-        })
+    async def test_review_approve_with_comments(
+        self, mock_llm, sample_fix, sample_root_cause, sample_error
+    ):
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "quality_score": 0.75,
+                "correctness_passes": True,
+                "security_passes": True,
+                "overall_recommendation": "approve_with_comments",
+                "rejection_reason": None,
+                "reviewer_notes": "Mostly correct but could use a test.",
+                "issues": ["Missing unit test"],
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.review(sample_fix, sample_root_cause, sample_error)
         assert result.overall_recommendation == "approve_with_comments"
 
     @pytest.mark.asyncio
-    async def test_review_quality_score_clamped(self, mock_llm, sample_fix, sample_root_cause, sample_error):
-        mock_llm.complete.return_value = json.dumps({
-            "quality_score": 150.0,  # Invalid
-            "correctness_passes": True, "security_passes": True,
-            "overall_recommendation": "approve", "rejection_reason": None,
-            "reviewer_notes": "", "issues": [],
-        })
+    async def test_review_quality_score_clamped(
+        self, mock_llm, sample_fix, sample_root_cause, sample_error
+    ):
+        mock_llm.complete.return_value = json.dumps(
+            {
+                "quality_score": 150.0,  # Invalid
+                "correctness_passes": True,
+                "security_passes": True,
+                "overall_recommendation": "approve",
+                "rejection_reason": None,
+                "reviewer_notes": "",
+                "issues": [],
+            }
+        )
         agent = self._make_agent(mock_llm)
         result = await agent.review(sample_fix, sample_root_cause, sample_error)
         assert 0.0 <= result.quality_score <= 1.0
@@ -342,16 +408,12 @@ class TestReviewerAgent:
 
 # ─────────────────────────── Auto-merge gate logic ───────────────────────────
 
+
 class TestAutoMergeGate:
     """Test the auto-merge eligibility conditions (from run_demo.py logic)."""
 
     def _eligible(self, rec, confidence, risk, val_passed) -> bool:
-        return (
-            rec == "approve"
-            and confidence >= 0.88
-            and risk == "low"
-            and val_passed
-        )
+        return rec == "approve" and confidence >= 0.88 and risk == "low" and val_passed
 
     def test_all_conditions_met(self):
         assert self._eligible("approve", 0.90, "low", True) is True
@@ -378,15 +440,18 @@ class TestAutoMergeGate:
 
 # ─────────────────────────── StrategyEvaluator RLHF ──────────────────────────
 
+
 class TestStrategyEvaluatorRLHF:
     """Tests for the feedback-driven strategy selection (Item 13)."""
 
     def _make_evaluator(self):
         from agents.strategy_evaluator import StrategyEvaluator
+
         return StrategyEvaluator()
 
     def _make_win_rate(self, strategy, accepted, rejected, reliable=True):
         from agents.strategy_monitor import StrategyWinRate
+
         total = accepted + rejected
         raw_rate = accepted / total if total > 0 else 0.5
         # Simplified Wilson lower bound for test fixtures
@@ -408,8 +473,8 @@ class TestStrategyEvaluatorRLHF:
         # Mock monitor to return llm_single_file as winner
         mock_monitor = AsyncMock()
         mock_monitor.compute_strategy_win_rates.return_value = [
-            self._make_win_rate("llm_single_file", accepted=18, rejected=2),   # 90% win
-            self._make_win_rate("llm_multi_file",  accepted=5,  rejected=10),  # 33% win
+            self._make_win_rate("llm_single_file", accepted=18, rejected=2),  # 90% win
+            self._make_win_rate("llm_multi_file", accepted=5, rejected=10),  # 33% win
         ]
         evaluator._monitor = mock_monitor
 
@@ -426,8 +491,8 @@ class TestStrategyEvaluatorRLHF:
         evaluator = self._make_evaluator()
         mock_monitor = AsyncMock()
         mock_monitor.compute_strategy_win_rates.return_value = [
-            self._make_win_rate("template_based",   accepted=2, rejected=18),  # 10% win
-            self._make_win_rate("llm_single_file",  accepted=8, rejected=2),   # 80% win
+            self._make_win_rate("template_based", accepted=2, rejected=18),  # 10% win
+            self._make_win_rate("llm_single_file", accepted=8, rejected=2),  # 80% win
         ]
         evaluator._monitor = mock_monitor
 
@@ -501,11 +566,13 @@ class TestStrategyEvaluatorRLHF:
 
 # ─────────────────────────── StrategyMonitor win rates ────────────────────────
 
+
 class TestStrategyMonitorWinRates:
     """Tests for StrategyMonitor.compute_strategy_win_rates() RLHF method."""
 
     def _make_monitor(self):
         from agents.strategy_monitor import StrategyMonitor
+
         return StrategyMonitor()
 
     def test_wilson_interval_zero_samples(self):
@@ -517,7 +584,7 @@ class TestStrategyMonitorWinRates:
     def test_wilson_interval_all_accepted(self):
         monitor = self._make_monitor()
         lower, upper = monitor._wilson_interval(20, 20)
-        assert lower > 0.8   # High confidence all good
+        assert lower > 0.8  # High confidence all good
         assert upper == 1.0
 
     def test_wilson_interval_all_rejected(self):
@@ -554,8 +621,8 @@ class TestStrategyMonitorWinRates:
 
         mock_rows = [
             ("llm_single_file", 18, 2, 20),  # 90% win
-            ("llm_multi_file",  5,  15, 20),  # 25% win
-            ("template_based",  10, 10, 20),  # 50% win
+            ("llm_multi_file", 5, 15, 20),  # 25% win
+            ("template_based", 10, 10, 20),  # 50% win
         ]
         mock_session.execute = AsyncMock(return_value=MagicMock(all=lambda: mock_rows))
         monitor._postgres = mock_pg

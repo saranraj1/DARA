@@ -19,6 +19,7 @@ Usage:
         ip_address=request_ip,
     )
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class AuditEvent:
     """Structured audit event ready for persistence."""
+
     action: str
     actor: str = "system"
     resource_type: str | None = None
@@ -56,6 +58,7 @@ class AuditLogger:
         if self._pg:
             return self._pg
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     async def record(
@@ -85,8 +88,14 @@ class AuditLogger:
                 ip_address=ip_address,
                 metadata=extra_data,
             )
-            logger.debug("AuditLogger: %s by %s → %s/%s [id=%s]",
-                         action, actor, resource_type, resource_id, audit_id[:8] if audit_id else "-")
+            logger.debug(
+                "AuditLogger: %s by %s → %s/%s [id=%s]",
+                action,
+                actor,
+                resource_type,
+                resource_id,
+                audit_id[:8] if audit_id else "-",
+            )
             return audit_id
         except Exception as e:
             logger.warning("AuditLogger: record failed (non-fatal): %s", e)
@@ -110,12 +119,18 @@ class AuditLogger:
         try:
             loop = asyncio.get_event_loop()
             if loop.is_running():
-                loop.create_task(self.record(
-                    action=action, actor=actor,
-                    resource_type=resource_type, resource_id=resource_id,
-                    before_state=before_state, after_state=after_state,
-                    ip_address=ip_address, extra_data=extra_data,
-                ))
+                loop.create_task(
+                    self.record(
+                        action=action,
+                        actor=actor,
+                        resource_type=resource_type,
+                        resource_id=resource_id,
+                        before_state=before_state,
+                        after_state=after_state,
+                        ip_address=ip_address,
+                        extra_data=extra_data,
+                    )
+                )
         except Exception as e:
             logger.warning("AuditLogger: background schedule failed: %s", e)
 

@@ -1,9 +1,10 @@
-﻿"""
+"""
 DARA Phase 1 Full Integration Test
 Tests every component from ingestion through to orchestrator output.
 No database/Redis required for stages 1-8 (mocked).
 Stages 9-12 require real DB (skipped gracefully if not available).
 """
+
 import asyncio
 import sys
 import time
@@ -35,6 +36,7 @@ try:
     from validation.test_runner import TestRunner
     from workers.main import celery_app
     from workers.tasks import analyze_error, index_repository
+
     results["T1"] = "PASS"
     print("T1: PASS (all 20+ classes importable)")
 except ImportError as e:
@@ -69,15 +71,19 @@ except Exception as e:
 
 # ── T4: Static analyzer on patched code ─────────────────────
 print("\nT4: Static analyzer...")
+
+
 async def test_static():
     sa = StaticAnalyzer()
     good_code = "def safe_func(user):\n    return user.get('id') if user else None\n"
-    bad_code  = "import os\ndef bad(x): return eval(x)\n"
+    bad_code = "import os\ndef bad(x): return eval(x)\n"
     r1 = await sa.analyze("app.py", good_code)
     r2 = await sa.analyze("app.py", bad_code)
     assert r1.passed, f"Good code should pass: {r1.findings}"
     assert not r2.passed, "eval() code should fail security scan"
     return r1, r2
+
+
 try:
     r1, r2 = asyncio.run(test_static())
     results["T4"] = "PASS"
@@ -88,6 +94,8 @@ except Exception as e:
 
 # ── T5: Validation engine with real patch ────────────────────
 print("\nT5: Validation engine...")
+
+
 async def test_validation():
     engine = ValidationEngine(repo_path=".")
     pf = PatchFile(
@@ -97,18 +105,29 @@ async def test_validation():
             "@@ -1,3 +1,3 @@\n def get_user(uid):\n-    return uid.get('name')\n"
             "+    return uid.get('name') if uid else None\n"
         ),
-        lines_changed=2, change_description="null guard"
+        lines_changed=2,
+        change_description="null guard",
     )
-    fix = Fix(error_id="test-val-001", patches=[pf], total_files_changed=1,
-              total_lines_changed=2, fix_explanation="Added null guard",
-              suggested_tests=[], confidence_retained=0.85,
-              regression_risk="low", strategy="llm_single_file", llm_provider="groq")
+    fix = Fix(
+        error_id="test-val-001",
+        patches=[pf],
+        total_files_changed=1,
+        total_lines_changed=2,
+        fix_explanation="Added null guard",
+        suggested_tests=[],
+        confidence_retained=0.85,
+        regression_risk="low",
+        strategy="llm_single_file",
+        llm_provider="groq",
+    )
     report = await engine.validate(fix, "test-val-001")
     return report
+
+
 try:
     t0 = time.perf_counter()
     report = asyncio.run(test_validation())
-    ms = (time.perf_counter()-t0)*1000
+    ms = (time.perf_counter() - t0) * 1000
     results["T5"] = "PASS"
     print(f"T5: PASS validation={report.passed} issues={len(report.blocking_issues)} in {ms:.0f}ms")
     print(f"    Static: {report.static_analysis.summary if report.static_analysis else 'N/A'}")
@@ -142,9 +161,11 @@ print("\nT8: Orchestrator instantiation...")
 try:
     from config.llm_router import get_llm_router
     from storage.redis_client import get_redis
+
     redis = get_redis()
     llm = get_llm_router(redis_client=redis.client)
     from storage.postgres import get_postgres
+
     orch = Orchestrator(postgres=get_postgres(), redis=redis, llm_router=llm, repo_path=".")
     assert hasattr(orch, "_debugger")
     assert hasattr(orch, "_fixer")

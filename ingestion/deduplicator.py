@@ -16,6 +16,7 @@ Design note:
   The signature is computed before DB insertion so it costs only a SHA256 hash.
   No LLM calls are made during deduplication.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -71,11 +72,15 @@ class ErrorDeduplicator:
         sig = self.compute_signature(error)
 
         try:
-            existing = await postgres.find_error_by_signature(sig, active_statuses=list(_ACTIVE_STATUSES))
+            existing = await postgres.find_error_by_signature(
+                sig, active_statuses=list(_ACTIVE_STATUSES)
+            )
             if existing:
                 logger.info(
                     "Deduplicator: SKIP — sig=%s... matches existing error_id=%s status=%s",
-                    sig[:12], existing.get("id"), existing.get("status"),
+                    sig[:12],
+                    existing.get("id"),
+                    existing.get("status"),
                 )
                 return DedupResult(
                     is_duplicate=True,
@@ -87,5 +92,6 @@ class ErrorDeduplicator:
             # Deduplication is best-effort — never block ingestion on a DB error
             logger.warning("Deduplicator: DB check failed: %s — proceeding", e)
 
-        return DedupResult(is_duplicate=False, existing_error_id=None,
-                           existing_status=None, signature=sig)
+        return DedupResult(
+            is_duplicate=False, existing_error_id=None, existing_status=None, signature=sig
+        )

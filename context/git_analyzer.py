@@ -1,4 +1,5 @@
 """DARA - Git blame + commit history analyzer"""
+
 from __future__ import annotations
 
 import logging
@@ -8,17 +9,25 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+
 class GitAnalyzer:
     def __init__(self, repo_path: str):
         self.repo_path = Path(repo_path)
-        self._ok = self._git(["rev-parse","--git-dir"]) is not None
+        self._ok = self._git(["rev-parse", "--git-dir"]) is not None
 
-    def get_recent_commits(self, file_path: str | None = None, days: int = 30, max_commits: int = 10) -> list[dict]:
+    def get_recent_commits(
+        self, file_path: str | None = None, days: int = 30, max_commits: int = 10
+    ) -> list[dict]:
         if not self._ok:
             return []
         since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
-        cmd = ["log", f"--since={since}", f"--max-count={max_commits}",
-               "--format=%H|%an|%ae|%aI|%s", "--name-only"]
+        cmd = [
+            "log",
+            f"--since={since}",
+            f"--max-count={max_commits}",
+            "--format=%H|%an|%ae|%aI|%s",
+            "--name-only",
+        ]
         if file_path:
             rel = self._rel(file_path)
             if rel:
@@ -56,8 +65,9 @@ class GitAnalyzer:
 
     def _git(self, args: list[str]) -> str | None:
         try:
-            r = subprocess.run(["git"] + args, capture_output=True, text=True,
-                               cwd=str(self.repo_path), timeout=10)
+            r = subprocess.run(
+                ["git"] + args, capture_output=True, text=True, cwd=str(self.repo_path), timeout=10
+            )
             return r.stdout.strip() if r.returncode == 0 else None
         except Exception as e:
             logger.warning("git error: %s", e)
@@ -74,8 +84,15 @@ class GitAnalyzer:
         for line in output.splitlines():
             parts = line.split("|", 4)
             if len(parts) >= 5:
-                current = {"sha": parts[0][:12], "sha_full": parts[0], "author": parts[1],
-                           "email": parts[2], "date": parts[3], "message": parts[4], "files_changed": []}
+                current = {
+                    "sha": parts[0][:12],
+                    "sha_full": parts[0],
+                    "author": parts[1],
+                    "email": parts[2],
+                    "date": parts[3],
+                    "message": parts[4],
+                    "files_changed": [],
+                }
                 commits.append(current)
             elif line.strip() and current is not None:
                 current["files_changed"].append(line.strip())

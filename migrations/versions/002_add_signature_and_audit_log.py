@@ -9,18 +9,19 @@ Revision ID: 002
 Revises: 001
 Create Date: 2026-04-18
 """
+
 from __future__ import annotations
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "002"
-down_revision: Union[str, None] = "001"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "001"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -32,8 +33,10 @@ def upgrade() -> None:
         sa.Column("signature", sa.String(64), nullable=True),
     )
     op.create_index(
-        "idx_errors_signature", "errors", ["signature"],
-        unique=False,   # same signature CAN appear; we filter by status
+        "idx_errors_signature",
+        "errors",
+        ["signature"],
+        unique=False,  # same signature CAN appear; we filter by status
     )
 
     # ── audit_log ─────────────────────────────────────────────

@@ -2,6 +2,7 @@
 DARA — Error Normalizer
 Converts raw payloads from any source into the canonical NormalizedError format.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -51,7 +52,8 @@ class ErrorNormalizer:
             "severity": self._infer_severity(error_class, raw),
             "source": source,
             "commit_sha": raw.get("commit_sha") or raw.get("sha"),
-            "branch": raw.get("branch") or ((raw.get("ref") or "").replace("refs/heads/", "") or None),
+            "branch": raw.get("branch")
+            or ((raw.get("ref") or "").replace("refs/heads/", "") or None),
             "trace_id": raw.get("trace_id"),
             "auto_fix_eligible": error_class in self.AUTO_FIX_CLASSES,
             "raw_payload": raw,
@@ -96,9 +98,7 @@ class ErrorNormalizer:
 
         # Parse from Python stack trace: '  File "path/to/file.py", line 42'
         if stack_trace:
-            matches = re.findall(
-                r'File "([^"]+)", line (\d+)', stack_trace
-            )
+            matches = re.findall(r'File "([^"]+)", line (\d+)', stack_trace)
             if matches:
                 last_file, last_line = matches[-1]
                 return last_file, int(last_line), None
@@ -116,9 +116,7 @@ class ErrorNormalizer:
             return "high"
         return "medium"
 
-    def _build_signature(
-        self, error_class: str, message: str, file_path: str | None
-    ) -> str:
+    def _build_signature(self, error_class: str, message: str, file_path: str | None) -> str:
         """Build a stable signature for deduplication."""
         raw = f"{error_class}:{file_path or ''}:{message[:100]}"
         return hashlib.sha256(raw.encode()).hexdigest()[:16]

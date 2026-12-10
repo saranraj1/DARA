@@ -2,6 +2,7 @@
 DARA — Direct API Source Parser
 Pass-through normalization for errors submitted directly via the REST API.
 """
+
 from __future__ import annotations
 
 

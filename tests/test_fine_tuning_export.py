@@ -9,6 +9,7 @@ Covers:
   - _format_error_context: includes all relevant fields
   - export(dry_run=True): returns triple_count without writing to MinIO
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -19,9 +20,9 @@ import pytest
 
 
 class TestExportResult:
-
     def _result(self, status):
         from export.fine_tuning_exporter import ExportResult
+
         return ExportResult(
             run_id="test-run",
             triple_count=5,
@@ -45,9 +46,9 @@ class TestExportResult:
 
 
 class TestBuildTriple:
-
     def _exporter(self):
         from export.fine_tuning_exporter import FineTuningExporter
+
         return FineTuningExporter()
 
     def _row(self, **kwargs):
@@ -101,9 +102,9 @@ class TestBuildTriple:
 
 
 class TestFormatContext:
-
     def _exporter(self):
         from export.fine_tuning_exporter import FineTuningExporter
+
         return FineTuningExporter()
 
     def test_format_context_includes_service(self):
@@ -122,24 +123,32 @@ class TestFormatContext:
 
 
 class TestDryRunExport:
-
     @pytest.mark.asyncio
     async def test_dry_run_returns_count_without_minio(self):
         from export.fine_tuning_exporter import FineTuningExporter
+
         exporter = FineTuningExporter()
         # Mock fetch to return 3 quality row dicts
-        exporter._fetch_quality_fixes = AsyncMock(return_value=[
-            {
-                "error_id": "e1", "error_class": "null_reference",
-                "message": "None error", "stack_trace": "File x.py 5",
-                "service": "svc", "file_path": "x.py", "line_number": 5,
-                "root_cause_json": '{"root_cause": "x was None"}',
-                "fix_explanation": "Added guard:\nif x is None:\n    raise\nreturn x",
-                "fix_confidence": 0.90, "fix_id": "f1", "outcome": "accepted",
-                "strategy_used": "null_reference",
-                "pipeline_at": datetime.now(UTC),
-            }
-        ])
+        exporter._fetch_quality_fixes = AsyncMock(
+            return_value=[
+                {
+                    "error_id": "e1",
+                    "error_class": "null_reference",
+                    "message": "None error",
+                    "stack_trace": "File x.py 5",
+                    "service": "svc",
+                    "file_path": "x.py",
+                    "line_number": 5,
+                    "root_cause_json": '{"root_cause": "x was None"}',
+                    "fix_explanation": "Added guard:\nif x is None:\n    raise\nreturn x",
+                    "fix_confidence": 0.90,
+                    "fix_id": "f1",
+                    "outcome": "accepted",
+                    "strategy_used": "null_reference",
+                    "pipeline_at": datetime.now(UTC),
+                }
+            ]
+        )
         result = await exporter.export(dry_run=True)
         assert result.status == "dry_run"
         assert result.minio_path is None

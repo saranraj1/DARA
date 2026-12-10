@@ -44,6 +44,7 @@ DARA Simplified JSON (convenience, for manual submission):
     ]
   }
 """
+
 from __future__ import annotations
 
 import logging
@@ -54,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 
 # ── Normalised span dataclass ─────────────────────────────────
+
 
 @dataclass
 class NormalisedSpan:
@@ -72,6 +74,7 @@ class NormalisedSpan:
 
 # ── OTel receiver / normaliser ────────────────────────────────
 
+
 class SpanIngester:
     """
     Receives raw OTel payload (OTLP JSON or DARA simplified JSON),
@@ -85,6 +88,7 @@ class SpanIngester:
         if self._pg:
             return self._pg
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public entry point ─────────────────────────────────────
@@ -116,7 +120,9 @@ class SpanIngester:
                 saved = await pg.save_spans_batch(spans)
                 trace_ids = {s.trace_id for s in spans if s.trace_id}
             except Exception as e:
-                logger.warning("SpanIngester: batch save failed (%s); falling back to per-span save", e)
+                logger.warning(
+                    "SpanIngester: batch save failed (%s); falling back to per-span save", e
+                )
                 errors.append(str(e))
         else:
             for span in spans:
@@ -133,7 +139,9 @@ class SpanIngester:
 
         logger.info(
             "SpanIngester: ingested %d/%d spans, %d traces",
-            saved, len(spans), len(trace_ids),
+            saved,
+            len(spans),
+            len(trace_ids),
         )
         return {
             "ingested": saved,
@@ -174,7 +182,9 @@ class SpanIngester:
         # OTel time is nanoseconds since epoch
         start_ns = int(raw.get("startTimeUnixNano", 0))
         end_ns = int(raw.get("endTimeUnixNano", 0))
-        started_at = datetime.fromtimestamp(start_ns / 1e9, tz=UTC) if start_ns else datetime.now(UTC)
+        started_at = (
+            datetime.fromtimestamp(start_ns / 1e9, tz=UTC) if start_ns else datetime.now(UTC)
+        )
         duration_ms = int((end_ns - start_ns) / 1e6) if end_ns and start_ns else None
 
         # Status
@@ -187,8 +197,16 @@ class SpanIngester:
         for attr in raw.get("attributes", []):
             key = attr.get("key", "")
             val_obj = attr.get("value", {})
-            for val_type in ("stringValue", "intValue", "boolValue", "doubleValue",
-                             "string_value", "int_value", "bool_value", "double_value"):
+            for val_type in (
+                "stringValue",
+                "intValue",
+                "boolValue",
+                "doubleValue",
+                "string_value",
+                "int_value",
+                "bool_value",
+                "double_value",
+            ):
                 if val_type in val_obj:
                     attributes[key] = val_obj[val_type]
                     break
@@ -220,18 +238,20 @@ class SpanIngester:
                 else:
                     started_at = datetime.now(UTC)
 
-                spans.append(NormalisedSpan(
-                    trace_id=str(raw.get("trace_id", "")),
-                    span_id=str(raw.get("span_id", "")),
-                    parent_span_id=raw.get("parent_span_id") or None,
-                    service_name=str(raw.get("service_name", "unknown")),
-                    operation_name=str(raw.get("operation", "unknown")),
-                    status_code=str(raw.get("status", "OK")).upper(),
-                    status_message=raw.get("error_message"),
-                    duration_ms=raw.get("duration_ms"),
-                    started_at=started_at,
-                    attributes=raw.get("attributes") or {},
-                ))
+                spans.append(
+                    NormalisedSpan(
+                        trace_id=str(raw.get("trace_id", "")),
+                        span_id=str(raw.get("span_id", "")),
+                        parent_span_id=raw.get("parent_span_id") or None,
+                        service_name=str(raw.get("service_name", "unknown")),
+                        operation_name=str(raw.get("operation", "unknown")),
+                        status_code=str(raw.get("status", "OK")).upper(),
+                        status_message=raw.get("error_message"),
+                        duration_ms=raw.get("duration_ms"),
+                        started_at=started_at,
+                        attributes=raw.get("attributes") or {},
+                    )
+                )
             except Exception as e:
                 errors.append(f"Simplified span parse error: {e}")
 
@@ -266,8 +286,9 @@ class SpanIngester:
                         edges[key]["latencies"].append(span.duration_ms)
 
         for (src, tgt), stats in edges.items():
-            avg_lat = (sum(stats["latencies"]) / len(stats["latencies"])
-                       if stats["latencies"] else None)
+            avg_lat = (
+                sum(stats["latencies"]) / len(stats["latencies"]) if stats["latencies"] else None
+            )
             try:
                 await pg.upsert_topology_edge(
                     source=src,

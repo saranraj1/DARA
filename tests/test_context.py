@@ -1,9 +1,10 @@
-﻿"""Unit tests: context builder pipeline"""
+"""Unit tests: context builder pipeline"""
+
 import sys
 
 import pytest
 
-sys.path.insert(0,".")
+sys.path.insert(0, ".")
 
 from context.ast_chunker import ASTChunker
 from context.git_analyzer import GitAnalyzer
@@ -12,7 +13,8 @@ from context.retriever import count_tokens
 
 class TestASTChunker:
     @pytest.fixture
-    def chunker(self): return ASTChunker()
+    def chunker(self):
+        return ASTChunker()
 
     def test_chunks_real_file(self, chunker):
         chunks = chunker.chunk_file("storage/postgres.py")
@@ -49,7 +51,7 @@ class TestASTChunker:
             assert any(c.class_name == "MyClass" for c in funcs)
 
     def test_fallback_for_non_python(self, chunker):
-        source = "package main\n\nfunc main() {\n    fmt.Println(\"hello\")\n}\n"
+        source = 'package main\n\nfunc main() {\n    fmt.Println("hello")\n}\n'
         chunks = chunker.chunk_file("main.go", source=source)
         assert len(chunks) >= 1
 
@@ -60,17 +62,24 @@ class TestASTChunker:
             assert 1 <= c.line_start <= len(lines)
             assert c.line_end <= len(lines)
 
+
 class TestTokenCounter:
-    def test_empty_string(self): assert count_tokens("") == 0
-    def test_short_string(self): assert count_tokens("def foo(): pass") > 0
+    def test_empty_string(self):
+        assert count_tokens("") == 0
+
+    def test_short_string(self):
+        assert count_tokens("def foo(): pass") > 0
+
     def test_longer_is_more_tokens(self):
         t1 = count_tokens("x = 1")
         t2 = count_tokens("x = 1\n" * 50)
         assert t2 > t1
 
+
 class TestGitAnalyzer:
     @pytest.fixture
-    def git(self): return GitAnalyzer(".")
+    def git(self):
+        return GitAnalyzer(".")
 
     def test_returns_list(self, git):
         commits = git.get_recent_commits(days=30, max_commits=5)

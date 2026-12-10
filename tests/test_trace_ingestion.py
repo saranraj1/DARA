@@ -9,6 +9,7 @@ Covers:
   - Traces API router (POST /traces, GET /traces/{id}, GET /topology)
   - Deploy event ingestion
 """
+
 import sys
 
 sys.path.insert(0, ".")
@@ -20,11 +21,13 @@ import pytest
 
 # ── OTel Span Parser Tests ─────────────────────────────────────
 
+
 class TestOtelParser:
     """Unit tests for SpanIngester parsing logic — no DB needed."""
 
     def _ingester(self):
         from ingestion.otel_receiver import SpanIngester
+
         return SpanIngester(postgres=None)
 
     def test_parse_simplified_format_success(self):
@@ -89,16 +92,19 @@ class TestOtelParser:
                                     "spanId": "spanid001",
                                     "name": "process_order",
                                     "startTimeUnixNano": "1713434400000000000",
-                                    "endTimeUnixNano":   "1713434400500000000",
+                                    "endTimeUnixNano": "1713434400500000000",
                                     "status": {"code": "STATUS_CODE_OK"},
                                     "attributes": [
-                                        {"key": "code.filepath", "value": {"stringValue": "orders.py"}},
+                                        {
+                                            "key": "code.filepath",
+                                            "value": {"stringValue": "orders.py"},
+                                        },
                                         {"key": "http.status_code", "value": {"intValue": 200}},
-                                    ]
+                                    ],
                                 }
                             ]
                         }
-                    ]
+                    ],
                 }
             ]
         }
@@ -117,17 +123,25 @@ class TestOtelParser:
         payload = {
             "resourceSpans": [
                 {
-                    "resource": {"attributes": [
-                        {"key": "service.name", "value": {"stringValue": "db-service"}}
-                    ]},
-                    "scopeSpans": [{"spans": [{
-                        "traceId": "trace99",
-                        "spanId": "spanERR",
-                        "name": "query",
-                        "startTimeUnixNano": "1000000000",
-                        "endTimeUnixNano": "2000000000",
-                        "status": {"code": "STATUS_CODE_ERROR", "message": "timeout"},
-                    }]}]
+                    "resource": {
+                        "attributes": [
+                            {"key": "service.name", "value": {"stringValue": "db-service"}}
+                        ]
+                    },
+                    "scopeSpans": [
+                        {
+                            "spans": [
+                                {
+                                    "traceId": "trace99",
+                                    "spanId": "spanERR",
+                                    "name": "query",
+                                    "startTimeUnixNano": "1000000000",
+                                    "endTimeUnixNano": "2000000000",
+                                    "status": {"code": "STATUS_CODE_ERROR", "message": "timeout"},
+                                }
+                            ]
+                        }
+                    ],
                 }
             ]
         }
@@ -138,6 +152,7 @@ class TestOtelParser:
     @pytest.mark.asyncio
     async def test_unknown_payload_returns_error(self):
         from ingestion.otel_receiver import SpanIngester
+
         ingester = SpanIngester(postgres=MagicMock())
         # Neither resourceSpans nor spans key
         result = await ingester.ingest({"data": "unknown"})
@@ -150,24 +165,36 @@ class TestTopologyExtraction:
 
     def _ingester(self):
         from ingestion.otel_receiver import SpanIngester
+
         return SpanIngester(postgres=None)
 
     def test_cross_service_edges_detected(self):
         from ingestion.otel_receiver import NormalisedSpan
+
         self._ingester()
         now = datetime.now(UTC)
 
         # api-service calls payment-service
         spans = [
             NormalisedSpan(
-                trace_id="t1", span_id="s1", parent_span_id=None,
-                service_name="api-service", operation_name="POST /pay",
-                started_at=now, status_code="OK", duration_ms=200,
+                trace_id="t1",
+                span_id="s1",
+                parent_span_id=None,
+                service_name="api-service",
+                operation_name="POST /pay",
+                started_at=now,
+                status_code="OK",
+                duration_ms=200,
             ),
             NormalisedSpan(
-                trace_id="t1", span_id="s2", parent_span_id="s1",
-                service_name="payment-service", operation_name="charge",
-                started_at=now, status_code="ERROR", duration_ms=150,
+                trace_id="t1",
+                span_id="s2",
+                parent_span_id="s1",
+                service_name="payment-service",
+                operation_name="charge",
+                started_at=now,
+                status_code="ERROR",
+                duration_ms=150,
             ),
         ]
 
@@ -190,20 +217,29 @@ class TestTopologyExtraction:
 
     def test_same_service_spans_not_added_as_edges(self):
         from ingestion.otel_receiver import NormalisedSpan
+
         self._ingester()
         now = datetime.now(UTC)
 
         # Both spans belong to the same service — no cross-service edge
         spans = [
             NormalisedSpan(
-                trace_id="t2", span_id="s1", parent_span_id=None,
-                service_name="api-service", operation_name="outer",
-                started_at=now, status_code="OK",
+                trace_id="t2",
+                span_id="s1",
+                parent_span_id=None,
+                service_name="api-service",
+                operation_name="outer",
+                started_at=now,
+                status_code="OK",
             ),
             NormalisedSpan(
-                trace_id="t2", span_id="s2", parent_span_id="s1",
-                service_name="api-service", operation_name="inner",
-                started_at=now, status_code="OK",
+                trace_id="t2",
+                span_id="s2",
+                parent_span_id="s1",
+                service_name="api-service",
+                operation_name="inner",
+                started_at=now,
+                status_code="OK",
             ),
         ]
         span_service = {s.span_id: s.service_name for s in spans}
@@ -225,6 +261,7 @@ class TestTracesRouter:
         from fastapi import FastAPI
 
         from api.routers.traces import router
+
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
         return app
@@ -240,17 +277,22 @@ class TestTracesRouter:
 
         with patch("ingestion.otel_receiver.SpanIngester._get_pg", return_value=mock_pg):
             client = TestClient(self._app())
-            r = client.post("/api/v1/traces", json={
-                "spans": [{
-                    "trace_id": "trace-test-01",
-                    "span_id": "span-test-01",
-                    "service_name": "test-svc",
-                    "operation": "test_op",
-                    "status": "OK",
-                    "duration_ms": 10,
-                    "started_at": "2026-04-18T10:00:00Z",
-                }]
-            })
+            r = client.post(
+                "/api/v1/traces",
+                json={
+                    "spans": [
+                        {
+                            "trace_id": "trace-test-01",
+                            "span_id": "span-test-01",
+                            "service_name": "test-svc",
+                            "operation": "test_op",
+                            "status": "OK",
+                            "duration_ms": 10,
+                            "started_at": "2026-04-18T10:00:00Z",
+                        }
+                    ]
+                },
+            )
         assert r.status_code == 202
         data = r.json()
         assert "ingested" in data
@@ -271,11 +313,19 @@ class TestTracesRouter:
         from fastapi.testclient import TestClient
 
         mock_pg = MagicMock()
-        mock_pg.get_topology = AsyncMock(return_value=[
-            {"source_service": "api", "target_service": "db",
-             "call_count": 100, "error_count": 5, "error_rate": 0.05,
-             "avg_latency_ms": 12.5, "last_seen": "2026-04-18T10:00:00+00:00"}
-        ])
+        mock_pg.get_topology = AsyncMock(
+            return_value=[
+                {
+                    "source_service": "api",
+                    "target_service": "db",
+                    "call_count": 100,
+                    "error_count": 5,
+                    "error_rate": 0.05,
+                    "avg_latency_ms": 12.5,
+                    "last_seen": "2026-04-18T10:00:00+00:00",
+                }
+            ]
+        )
 
         with patch("api.routers.traces.get_postgres", return_value=mock_pg):
             client = TestClient(self._app())
@@ -291,18 +341,21 @@ class TestDeployEventIngestion:
 
     def test_deploy_event_schema(self):
         from storage.models import DeployEvent
+
         cols = {c.key for c in DeployEvent.__table__.columns}
         required = {"id", "service_name", "commit_sha", "deployed_at", "environment"}
         assert required.issubset(cols)
 
     def test_distributed_trace_schema(self):
         from storage.models import DistributedTrace
+
         cols = {c.key for c in DistributedTrace.__table__.columns}
         required = {"id", "trace_id", "span_id", "service_name", "operation_name", "status_code"}
         assert required.issubset(cols)
 
     def test_service_topology_schema(self):
         from storage.models import ServiceTopology
+
         cols = {c.key for c in ServiceTopology.__table__.columns}
         required = {"id", "source_service", "target_service", "call_count", "error_count"}
         assert required.issubset(cols)

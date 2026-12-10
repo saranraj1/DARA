@@ -19,11 +19,13 @@ Each strategy:
   - confidence_boost(root_cause, bundle) → float   (0.0–0.3 additive)
   - display_name → str
 """
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
 # ── Base Strategy ─────────────────────────────────────────────
+
 
 class BaseFixStrategy(ABC):
     display_name: str = "base"
@@ -41,7 +43,9 @@ class BaseFixStrategy(ABC):
 
     def _base_context(self, bundle, root_cause, error: dict) -> str:
         """Common context block used by all strategies."""
-        sec_block = f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
+        sec_block = (
+            f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
+        )
         return (
             f"Error class : {error.get('error_class', 'unknown')}\n"
             f"Service     : {error.get('service', 'unknown')}\n"
@@ -57,6 +61,7 @@ class BaseFixStrategy(ABC):
 
 
 # ── Specialist Strategies ─────────────────────────────────────
+
 
 class NullReferenceStrategy(BaseFixStrategy):
     display_name = "null_reference"
@@ -113,7 +118,9 @@ Output the COMPLETE fixed file then:
 
     def confidence_boost(self, root_cause, bundle) -> float:
         msg = (bundle.erroring_code or "") + root_cause.root_cause
-        if any(kw in msg for kw in ["TypeError", "int()", "str()", "cannot convert", "expected str"]):
+        if any(
+            kw in msg for kw in ["TypeError", "int()", "str()", "cannot convert", "expected str"]
+        ):
             return 0.12
         return 0.0
 
@@ -144,7 +151,10 @@ Output the COMPLETE fixed file then:
 
     def confidence_boost(self, root_cause, bundle) -> float:
         msg = root_cause.root_cause + (bundle.erroring_code or "")
-        if any(kw in msg for kw in ["timeout", "connection", "refused", "unreachable", "httpx", "requests"]):
+        if any(
+            kw in msg
+            for kw in ["timeout", "connection", "refused", "unreachable", "httpx", "requests"]
+        ):
             return 0.20
         return 0.0
 
@@ -180,7 +190,17 @@ Output the COMPLETE fixed file then:
 
     def confidence_boost(self, root_cause, bundle) -> float:
         msg = root_cause.root_cause + (bundle.erroring_code or "")
-        if any(kw in msg for kw in ["IntegrityError", "OperationalError", "deadlock", "constraint", "postgres", "sqlalchemy"]):
+        if any(
+            kw in msg
+            for kw in [
+                "IntegrityError",
+                "OperationalError",
+                "deadlock",
+                "constraint",
+                "postgres",
+                "sqlalchemy",
+            ]
+        ):
             return 0.18
         return 0.0
 
@@ -212,7 +232,9 @@ Output the COMPLETE fixed file then:
 
     def confidence_boost(self, root_cause, bundle) -> float:
         msg = root_cause.root_cause
-        if any(kw in msg for kw in ["401", "403", "token", "permission", "unauthorized", "forbidden"]):
+        if any(
+            kw in msg for kw in ["401", "403", "token", "permission", "unauthorized", "forbidden"]
+        ):
             return 0.15
         return 0.0
 
@@ -284,6 +306,7 @@ Output COMPLETE fixed file then:
 
 class LogicErrorStrategy(BaseFixStrategy):
     """Fallback strategy for logic errors and unclassified errors."""
+
     display_name = "logic_error"
 
     def generate_fix_prompt(self, bundle, root_cause, error: dict) -> str:
@@ -360,20 +383,27 @@ class StrategyRouter:
 
             from storage.models import StrategyVariant
             from storage.postgres import get_postgres
+
             pg = get_postgres()
             async with pg.session() as sess:
-                row = (await sess.execute(
-                    select(StrategyVariant)
-                    .where(
-                        StrategyVariant.error_class == error_class.lower().replace(" ", "_"),
-                        StrategyVariant.status == "active",
+                row = (
+                    (
+                        await sess.execute(
+                            select(StrategyVariant)
+                            .where(
+                                StrategyVariant.error_class
+                                == error_class.lower().replace(" ", "_"),
+                                StrategyVariant.status == "active",
+                            )
+                            .order_by(StrategyVariant.promoted_at.desc())
+                            .limit(1)
+                        )
                     )
-                    .order_by(StrategyVariant.promoted_at.desc())
-                    .limit(1)
-                )).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if row and row.prompt_template:
                     return row.prompt_template, row.variant_name
         except Exception:
             pass
         return None, None
-

@@ -2,6 +2,7 @@
 DARA — Structured JSON logging middleware using structlog.
 Injects request_id and trace_id into every log line within a request context.
 """
+
 from __future__ import annotations
 
 import logging
@@ -40,9 +41,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
     3. Logs request start, duration, and status on every response
     """
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = str(uuid.uuid4())
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(

@@ -7,6 +7,7 @@ ephemeral detached worktrees at the exact failing commit_sha.
 All file reads, AST chunking, diff application, and test runs happen inside
 an isolated worktree with strict canonical path containment.
 """
+
 from __future__ import annotations
 
 import logging
@@ -72,8 +73,12 @@ class RepoWorkspaceManager:
             if service_name in known:
                 repo = known[service_name].strip()
             else:
-                org = re.sub(r"[^a-zA-Z0-9_.\-]", "", getattr(settings, "github_org", "") or "your-org")
-                safe_svc = re.sub(r"[^a-zA-Z0-9_\-]", "", service_name or "")[:64] or "unknown-service"
+                org = re.sub(
+                    r"[^a-zA-Z0-9_.\-]", "", getattr(settings, "github_org", "") or "your-org"
+                )
+                safe_svc = (
+                    re.sub(r"[^a-zA-Z0-9_\-]", "", service_name or "")[:64] or "unknown-service"
+                )
                 repo = f"{org}/{safe_svc}"
 
         if not _SAFE_REPO_RE.match(repo) or ".." in repo:
@@ -110,7 +115,9 @@ class RepoWorkspaceManager:
             timeout=120,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"Failed to clone bare mirror for {repo_full_name}: {proc.stderr[:300]}")
+            raise RuntimeError(
+                f"Failed to clone bare mirror for {repo_full_name}: {proc.stderr[:300]}"
+            )
         return mirror
 
     @contextmanager
@@ -137,7 +144,16 @@ class RepoWorkspaceManager:
                     else default_branch
                 )
                 proc = subprocess.run(
-                    ["git", "-C", str(mirror), "worktree", "add", "--detach", str(worktree_dir), ref],
+                    [
+                        "git",
+                        "-C",
+                        str(mirror),
+                        "worktree",
+                        "add",
+                        "--detach",
+                        str(worktree_dir),
+                        ref,
+                    ],
                     capture_output=True,
                     text=True,
                     timeout=60,
@@ -145,8 +161,14 @@ class RepoWorkspaceManager:
                 if proc.returncode != 0 and ref != default_branch:
                     proc = subprocess.run(
                         [
-                            "git", "-C", str(mirror), "worktree", "add", "--detach",
-                            str(worktree_dir), default_branch,
+                            "git",
+                            "-C",
+                            str(mirror),
+                            "worktree",
+                            "add",
+                            "--detach",
+                            str(worktree_dir),
+                            default_branch,
                         ],
                         capture_output=True,
                         text=True,
@@ -155,7 +177,14 @@ class RepoWorkspaceManager:
                 if proc.returncode != 0:
                     raise RuntimeError(f"git worktree add failed: {proc.stderr[:300]}")
             elif self._fallback_local and self._fallback_local.exists():
-                skip = {".git", "__pycache__", ".venv", "node_modules", ".mypy_cache", "artisan-admin"}
+                skip = {
+                    ".git",
+                    "__pycache__",
+                    ".venv",
+                    "node_modules",
+                    ".mypy_cache",
+                    "artisan-admin",
+                }
                 for item in self._fallback_local.iterdir():
                     if item.name in skip:
                         continue

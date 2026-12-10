@@ -35,6 +35,7 @@ Usage (hourly Celery beat):
     # Called by StrategyEvaluator on every pipeline run:
     win_rates = await monitor.compute_strategy_win_rates()
 """
+
 from __future__ import annotations
 
 import logging
@@ -56,14 +57,15 @@ class StrategyWinRate:
     raw rate) penalises strategies with few samples, preventing premature
     promotion of lucky-once strategies.
     """
+
     strategy: str
     accepted: int
     rejected: int
     total: int
-    raw_win_rate: float          # accepted / total
-    wilson_lower: float          # conservative 95% CI lower bound
+    raw_win_rate: float  # accepted / total
+    wilson_lower: float  # conservative 95% CI lower bound
     wilson_upper: float
-    is_reliable: bool            # True when total >= MIN_RELIABLE_SAMPLES
+    is_reliable: bool  # True when total >= MIN_RELIABLE_SAMPLES
 
     @property
     def summary(self) -> str:
@@ -74,12 +76,12 @@ class StrategyWinRate:
         )
 
 
-
 @dataclass
 class FailingClass:
     """Snapshot of a failing error class with all diagnostic context."""
+
     error_class: str
-    rejection_rate: float          # 0.0 – 1.0
+    rejection_rate: float  # 0.0 – 1.0
     rejection_count: int
     acceptance_count: int
     sample_count: int
@@ -110,10 +112,10 @@ class StrategyMonitor:
     Scans Neo4j memory graph and optionally falls back to Postgres analytics.
     """
 
-    FAILURE_THRESHOLD: float = 0.40   # 40% rejection rate
-    MIN_SAMPLES: int = 5              # Min cases before judging a class
-    MIN_RELIABLE_SAMPLES: int = 10    # Min cases before a win-rate is considered reliable
-    Z_95: float = 1.96               # z-score for 95% confidence interval
+    FAILURE_THRESHOLD: float = 0.40  # 40% rejection rate
+    MIN_SAMPLES: int = 5  # Min cases before judging a class
+    MIN_RELIABLE_SAMPLES: int = 10  # Min cases before a win-rate is considered reliable
+    Z_95: float = 1.96  # z-score for 95% confidence interval
 
     def __init__(self, neo4j=None, postgres=None) -> None:
         self._neo4j = neo4j
@@ -124,6 +126,7 @@ class StrategyMonitor:
             return self._neo4j
         try:
             from storage.neo4j_client import get_neo4j
+
             return get_neo4j()
         except Exception:
             return None
@@ -132,6 +135,7 @@ class StrategyMonitor:
         if self._postgres:
             return self._postgres
         from storage.postgres import get_postgres
+
         return get_postgres()
 
     # ── Public API ─────────────────────────────────────────────
@@ -161,6 +165,7 @@ class StrategyMonitor:
             from datetime import timedelta
 
             from sqlalchemy import text
+
             pg = self._get_pg()
             cutoff = datetime.now(UTC) - timedelta(days=int(lookback_days))
 
@@ -206,16 +211,18 @@ class StrategyMonitor:
                 rejected = rejected or 0
                 raw_rate = accepted / total
                 lower, upper = self._wilson_interval(accepted, total)
-                results.append(StrategyWinRate(
-                    strategy=strategy,
-                    accepted=accepted,
-                    rejected=rejected,
-                    total=total,
-                    raw_win_rate=round(raw_rate, 4),
-                    wilson_lower=round(lower, 4),
-                    wilson_upper=round(upper, 4),
-                    is_reliable=(total >= self.MIN_RELIABLE_SAMPLES),
-                ))
+                results.append(
+                    StrategyWinRate(
+                        strategy=strategy,
+                        accepted=accepted,
+                        rejected=rejected,
+                        total=total,
+                        raw_win_rate=round(raw_rate, 4),
+                        wilson_lower=round(lower, 4),
+                        wilson_upper=round(upper, 4),
+                        is_reliable=(total >= self.MIN_RELIABLE_SAMPLES),
+                    )
+                )
 
             # Sort by Wilson lower bound descending: best first
             results.sort(key=lambda r: r.wilson_lower, reverse=True)
@@ -223,7 +230,9 @@ class StrategyMonitor:
             logger.info(
                 "StrategyMonitor.compute_strategy_win_rates: %d strategies tracked "
                 "(%d days, class=%s)",
-                len(results), lookback_days, error_class or "all",
+                len(results),
+                lookback_days,
+                error_class or "all",
             )
             for r in results:
                 logger.debug("  %s", r.summary)
@@ -240,11 +249,9 @@ class StrategyMonitor:
             return 0.0, 1.0
         z = self.Z_95
         p_hat = successes / total
-        denom = 1 + z ** 2 / total
-        centre = (p_hat + z ** 2 / (2 * total)) / denom
-        margin = (
-            z * math.sqrt(p_hat * (1 - p_hat) / total + z ** 2 / (4 * total ** 2))
-        ) / denom
+        denom = 1 + z**2 / total
+        centre = (p_hat + z**2 / (2 * total)) / denom
+        margin = (z * math.sqrt(p_hat * (1 - p_hat) / total + z**2 / (4 * total**2))) / denom
         return max(0.0, centre - margin), min(1.0, centre + margin)
 
     async def scan(self) -> list[FailingClass]:
@@ -280,7 +287,8 @@ class StrategyMonitor:
 
         logger.info(
             "StrategyMonitor.scan: found %d failing classes (threshold=%.0f%%)",
-            len(unique), self.FAILURE_THRESHOLD * 100,
+            len(unique),
+            self.FAILURE_THRESHOLD * 100,
         )
         return unique
 
@@ -293,30 +301,38 @@ class StrategyMonitor:
             from sqlalchemy import select
 
             from storage.models import StrategyVariant
+
             pg = self._get_pg()
             async with pg.session() as sess:
                 # Check if already flagged/active
-                existing = (await sess.execute(
-                    select(StrategyVariant)
-                    .where(
-                        StrategyVariant.error_class == fc.error_class,
-                        StrategyVariant.status.in_(["needs_refresh", "testing", "active"]),
+                existing = (
+                    (
+                        await sess.execute(
+                            select(StrategyVariant).where(
+                                StrategyVariant.error_class == fc.error_class,
+                                StrategyVariant.status.in_(["needs_refresh", "testing", "active"]),
+                            )
+                        )
                     )
-                )).scalars().first()
+                    .scalars()
+                    .first()
+                )
 
                 if existing:
                     logger.debug(
                         "StrategyMonitor: already flagged %s (status=%s)",
-                        fc.error_class, existing.status,
+                        fc.error_class,
+                        existing.status,
                     )
                     return
 
                 import uuid as _uuid
+
                 variant = StrategyVariant(
                     id=_uuid.uuid4(),
                     error_class=fc.error_class,
                     variant_name=f"refresh_{fc.error_class}_{fc.flagged_at.strftime('%Y%m%d')}",
-                    prompt_template="",   # filled in by StrategyGenerator
+                    prompt_template="",  # filled in by StrategyGenerator
                     hypothesis=(
                         f"Current strategy '{fc.dominant_strategy}' has "
                         f"{fc.rejection_rate:.0%} rejection rate over "
@@ -329,12 +345,14 @@ class StrategyMonitor:
 
             logger.info(
                 "StrategyMonitor: flagged %s for refresh (rate=%.0f%%)",
-                fc.error_class, fc.rejection_rate * 100,
+                fc.error_class,
+                fc.rejection_rate * 100,
             )
 
             # Emit metric
             try:
                 from monitoring.metrics import strategy_failures
+
                 strategy_failures.labels(
                     error_class=fc.error_class,
                     strategy=fc.dominant_strategy,
@@ -355,13 +373,17 @@ class StrategyMonitor:
             from sqlalchemy import func, select
 
             from storage.models import StrategyVariant
+
             pg = self._get_pg()
             variant_counts: dict[str, int] = {}
             async with pg.session() as sess:
-                rows = (await sess.execute(
-                    select(StrategyVariant.status, func.count())
-                    .group_by(StrategyVariant.status)
-                )).all()
+                rows = (
+                    await sess.execute(
+                        select(StrategyVariant.status, func.count()).group_by(
+                            StrategyVariant.status
+                        )
+                    )
+                ).all()
                 variant_counts = {r[0]: r[1] for r in rows}
 
             return {
@@ -406,19 +428,21 @@ class StrategyMonitor:
                         last_seen = datetime.fromisoformat(last_seen)
                     except Exception:
                         last_seen = None
-                result.append(FailingClass(
-                    error_class=row.get("error_class", "unknown"),
-                    rejection_rate=round(rate, 4),
-                    rejection_count=row.get("rejection_count") or 0,
-                    acceptance_count=row.get("acceptance_count") or 0,
-                    sample_count=total,
-                    dominant_strategy=row.get("dominant_strategy") or "unknown",
-                    last_seen=last_seen,
-                    needs_refresh=bool(row.get("needs_refresh", False)),
-                    signature_hash=row.get("signature_hash") or "",
-                    template_id=row.get("template_id"),
-                    template_success_rate=row.get("template_success_rate"),
-                ))
+                result.append(
+                    FailingClass(
+                        error_class=row.get("error_class", "unknown"),
+                        rejection_rate=round(rate, 4),
+                        rejection_count=row.get("rejection_count") or 0,
+                        acceptance_count=row.get("acceptance_count") or 0,
+                        sample_count=total,
+                        dominant_strategy=row.get("dominant_strategy") or "unknown",
+                        last_seen=last_seen,
+                        needs_refresh=bool(row.get("needs_refresh", False)),
+                        signature_hash=row.get("signature_hash") or "",
+                        template_id=row.get("template_id"),
+                        template_success_rate=row.get("template_success_rate"),
+                    )
+                )
             return result
         except Exception as e:
             logger.warning("StrategyMonitor._scan_neo4j failed: %s", e)
@@ -433,6 +457,7 @@ class StrategyMonitor:
             from datetime import timedelta
 
             from sqlalchemy import text
+
             pg = self._get_pg()
             cutoff = datetime.now(UTC) - timedelta(days=30)
             sql = text("""
@@ -459,23 +484,31 @@ class StrategyMonitor:
                 LIMIT 20
             """)
             async with pg.session() as sess:
-                rows = (await sess.execute(
-                    sql,
-                    {"min_samples": self.MIN_SAMPLES, "threshold": self.FAILURE_THRESHOLD, "cutoff": cutoff},
-                )).all()
+                rows = (
+                    await sess.execute(
+                        sql,
+                        {
+                            "min_samples": self.MIN_SAMPLES,
+                            "threshold": self.FAILURE_THRESHOLD,
+                            "cutoff": cutoff,
+                        },
+                    )
+                ).all()
 
             result: list[FailingClass] = []
             for row in rows:
                 total = row[3] or 1
-                result.append(FailingClass(
-                    error_class=row[0],
-                    rejection_rate=round((row[1] or 0) / total, 4),
-                    rejection_count=row[1] or 0,
-                    acceptance_count=row[2] or 0,
-                    sample_count=total,
-                    dominant_strategy=row[5] or "unknown",
-                    last_seen=row[4],
-                ))
+                result.append(
+                    FailingClass(
+                        error_class=row[0],
+                        rejection_rate=round((row[1] or 0) / total, 4),
+                        rejection_count=row[1] or 0,
+                        acceptance_count=row[2] or 0,
+                        sample_count=total,
+                        dominant_strategy=row[5] or "unknown",
+                        last_seen=row[4],
+                    )
+                )
             return result
         except Exception as e:
             logger.warning("StrategyMonitor._scan_postgres failed: %s", e)

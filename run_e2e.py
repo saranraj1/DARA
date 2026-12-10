@@ -3,12 +3,14 @@ DARA Phase 1 End-to-End Test with Real Docker Stack
 Requires: docker-compose.dev.yml services running (postgres, redis, qdrant)
 Run: python run_e2e.py
 """
+
 import asyncio
 import sys
 import time
 import uuid
 
 sys.path.insert(0, ".")
+
 
 async def main():
     print("=" * 65)
@@ -55,6 +57,7 @@ async def main():
         from ingestion.classifier import ErrorClassifier
         from ingestion.deduplicator import ErrorDeduplicator
         from ingestion.normalizer import ErrorNormalizer
+
         normalizer = ErrorNormalizer()
         classifier = ErrorClassifier()
         deduper = ErrorDeduplicator()
@@ -87,7 +90,9 @@ async def main():
         assert dedup.is_duplicate, "Same error should be detected as duplicate"
         assert dedup.existing_error_id == error_id
         results["E2b"] = "PASS"
-        print(f"   Dedup hit: existing_id={dedup.existing_error_id[:12]}... status={dedup.existing_status}")
+        print(
+            f"   Dedup hit: existing_id={dedup.existing_error_id[:12]}... status={dedup.existing_status}"
+        )
         print("E2b: PASS")
 
     except Exception as e:
@@ -95,12 +100,12 @@ async def main():
         results["E2b"] = "SKIP"
         print(f"E2: FAIL - {e}")
 
-
     # -- E3: Context builder with real services -----------------
     print("\nE3: Context builder (AST + git + Qdrant)...")
     try:
         from context.builder import ContextBuilder
         from context.retriever import ContextRetriever
+
         llm = get_llm_router(redis_client=redis.client)
         retriever = ContextRetriever(qdrant=qdrant, llm_router=llm)
         builder = ContextBuilder(retriever=retriever, repo_path=".")
@@ -119,7 +124,7 @@ async def main():
         }
         t0 = time.perf_counter()
         bundle = await builder.build(mock_error)
-        ms = (time.perf_counter()-t0)*1000
+        ms = (time.perf_counter() - t0) * 1000
         print(f"   {bundle.summary()}")
         print(f"   Time: {ms:.0f}ms")
         assert bundle.erroring_code is not None, "Should find erroring function in postgres.py"
@@ -136,13 +141,14 @@ async def main():
     try:
         from context.ast_chunker import ASTChunker
         from context.retriever import ContextRetriever
+
         chunker = ASTChunker()
         chunks = chunker.chunk_file("storage/postgres.py", service="auth-service")
         llm = get_llm_router(redis_client=redis.client)
         retriever = ContextRetriever(qdrant=qdrant, llm_router=llm)
         t0 = time.perf_counter()
         indexed = await retriever.index_code_chunks(chunks, service="auth-service")
-        ms = (time.perf_counter()-t0)*1000
+        ms = (time.perf_counter() - t0) * 1000
         print(f"   Indexed {indexed}/{len(chunks)} chunks in {ms:.0f}ms")
         assert indexed >= 0
         results["E4"] = "PASS"
@@ -159,11 +165,12 @@ async def main():
     else:
         try:
             from agents.orchestrator import Orchestrator
+
             llm = get_llm_router(redis_client=redis.client)
             orch = Orchestrator(postgres=postgres, redis=redis, llm_router=llm, repo_path=".")
             t0 = time.perf_counter()
             result = await orch.run(error_id)
-            ms = (time.perf_counter()-t0)*1000
+            ms = (time.perf_counter() - t0) * 1000
             print(f"   Status:        {result.status}")
             print(f"   Stage reached: {result.stage_reached}")
             print(f"   Fix ID:        {result.fix_id}")
@@ -173,7 +180,9 @@ async def main():
                 print(f"   Confidence:    {result.root_cause.confidence:.2f}")
                 print(f"   Strategy:      {result.root_cause.suggested_strategy}")
             if result.review:
-                print(f"   Review:        {result.review.overall_recommendation} (score={result.review.quality_score:.2f})")
+                print(
+                    f"   Review:        {result.review.overall_recommendation} (score={result.review.quality_score:.2f})"
+                )
             if result.validation:
                 print(f"   Validation:    passed={result.validation.passed}")
             assert result.status not in ("failed",), f"Pipeline failed: {result.failure_reason}"
@@ -188,7 +197,8 @@ async def main():
     print("\nE6: Redis state tracking...")
     try:
         await redis.set_pipeline_state("e2e-test", "status", "testing")
-        state = await redis.get_pipeline_state('e2e-test'); val = state.get('status') if isinstance(state,dict) else state
+        state = await redis.get_pipeline_state("e2e-test")
+        val = state.get("status") if isinstance(state, dict) else state
         assert val == "testing", f"Expected 'testing', got {val}"
         results["E6"] = "PASS"
         print(f"   Redis round-trip: set='testing' get='{val}'")
@@ -214,5 +224,6 @@ async def main():
     else:
         print(f"\nFAILED: {failed} tests - check Docker stack and API server")
         sys.exit(1)
+
 
 asyncio.run(main())

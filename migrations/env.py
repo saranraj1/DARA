@@ -1,4 +1,5 @@
 """DARA Alembic migration environment — synchronous (Alembic doesn't support async)."""
+
 from __future__ import annotations
 
 import os

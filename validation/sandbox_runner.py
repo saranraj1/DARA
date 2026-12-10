@@ -1,23 +1,29 @@
 """
 validation/sandbox_runner.py
 ============================
-Ephemeral fail-closed Docker sandbox for fix verification.
+Ephemeral fail-closed Docker sandbox for fix verification (Python, Node/TS, Go).
 
-Runs tests inside an isolated container (`network_mode="none"`, `cap_drop=["ALL"]`,
-`no-new-privileges`, sanitized environment, memory/CPU/PID caps) against a temp
-worktree copy of the repo. Never falls back to executing untrusted patches on the host.
+Supports both direct host execution and containerized sibling-container execution
+via `SANDBOX_SHARED_DIR` (host mount auto-discovery or `SANDBOX_HOST_DIR`) with
+Docker SDK archive-streaming fallback. Never falls back to host test execution.
 """
+
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
+import os
 import shutil
+import socket
 import subprocess
+import tarfile
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from api.models.agent_schemas import Fix, RootCauseResult
 from config.settings import get_settings
@@ -40,6 +46,55 @@ PYTEST_CMD = [
     "--timeout=30",
     "-q",
 ]
+
+_LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
+    "python": {
+        "image_attr": "sandbox_image",
+        "default_image": "dara-sandbox:latest",
+        "cmd": list(PYTEST_CMD),
+        "repro_filename": "_dara_repro_test.py",
+        "repro_cmd": ["python", "-m", "pytest", "_dara_repro_test.py", "-q", "--timeout=30"],
+        "json_report": True,
+    },
+    "node": {
+        "image_attr": "sandbox_node_image",
+        "default_image": "node:20-alpine",
+        "cmd": ["sh", "-c", "npm test -- --run"],
+        "repro_filename": "_dara_repro.test.mjs",
+        "repro_cmd": ["node", "--test", "_dara_repro.test.mjs"],
+        "json_report": False,
+    },
+    "typescript": {
+        "image_attr": "sandbox_node_image",
+        "default_image": "node:20-alpine",
+        "cmd": ["sh", "-c", "npx tsc --noEmit && npm test -- --run"],
+        "repro_filename": "_dara_repro.test.mjs",
+        "repro_cmd": ["node", "--test", "_dara_repro.test.mjs"],
+        "json_report": False,
+    },
+    "go": {
+        "image_attr": "sandbox_go_image",
+        "default_image": "golang:1.22-alpine",
+        "cmd": ["sh", "-c", "go vet ./... && go test ./..."],
+        "repro_filename": "_dara_repro_test.go",
+        "repro_cmd": ["go", "test", "-v", "./..."],
+        "json_report": False,
+    },
+}
+
+_LANGUAGE_ALIASES = {
+    "py": "python",
+    "javascript": "node",
+    "js": "node",
+    "ts": "typescript",
+    "golang": "go",
+}
+
+
+def normalize_language(language: str | None) -> str:
+    raw = (language or "python").strip().lower()
+    canonical = _LANGUAGE_ALIASES.get(raw, raw)
+    return canonical if canonical in _LANGUAGE_SPECS else "python"
 
 
 @dataclass
@@ -72,6 +127,8 @@ class SandboxRunner:
         bundle=None,
         error: dict | None = None,
         repro_test_code: str | None = None,
+        language: str = "python",
+        test_command: str | None = None,
     ) -> SandboxResult:
         """
         Run the sandbox loop. If `repro_test_code` is supplied, first confirms
@@ -83,6 +140,7 @@ class SandboxRunner:
         settings = get_settings()
         max_iter = MAX_ITERATIONS if settings.enable_self_healing else 1
         actual_iterations = 0
+        lang = normalize_language(language)
 
         if not await self._docker_ok():
             return SandboxResult(
@@ -96,19 +154,25 @@ class SandboxRunner:
 
         for iteration in range(1, max_iter + 1):
             actual_iterations = iteration
-            logger.info("SandboxRunner: iteration %d/%d", iteration, max_iter)
+            logger.info("SandboxRunner[%s]: iteration %d/%d", lang, iteration, max_iter)
 
-            result = await self._run_in_docker(current_fix, repro_test_code=repro_test_code)
+            result = await self._run_in_docker(
+                current_fix,
+                repro_test_code=repro_test_code,
+                language=lang,
+                test_command=test_command,
+            )
             result.iterations = iteration
 
             if result.passed:
                 result.final_fix = current_fix
-                logger.info("SandboxRunner: PASSED on iteration %d", iteration)
+                logger.info("SandboxRunner[%s]: PASSED on iteration %d", lang, iteration)
                 return result
 
             last_failure = result.failure_log
             logger.warning(
-                "SandboxRunner: iteration %d FAILED. log=%s",
+                "SandboxRunner[%s]: iteration %d FAILED. log=%s",
+                lang,
                 iteration,
                 last_failure[:300],
             )
@@ -135,23 +199,139 @@ class SandboxRunner:
             repro_verified=False,
         )
 
+    def _build_execution_plan(
+        self,
+        language: str,
+        test_command: str | None = None,
+        repro_test_code: str | None = None,
+    ) -> tuple[str, list[str], bool, str, list[str]]:
+        """Resolve Docker image, test command, report expectation, and repro filename/cmd."""
+        lang = normalize_language(language)
+        spec = _LANGUAGE_SPECS[lang]
+        settings = get_settings()
+        docker_image = getattr(settings, spec["image_attr"], spec["default_image"])
+
+        if test_command and test_command.strip():
+            cmd = ["sh", "-c", test_command.strip()]
+            expect_json = lang == "python" and "--json-report" in test_command
+        elif lang == "python" and repro_test_code:
+            cmd = [
+                "python",
+                "-m",
+                "pytest",
+                spec["repro_filename"],
+                "tests/",
+                "-x",
+                "--tb=short",
+                "--json-report",
+                "--json-report-file=/app/pytest_report.json",
+                "--timeout=30",
+                "-q",
+            ]
+            expect_json = True
+        else:
+            cmd = list(spec["cmd"])
+            expect_json = bool(spec["json_report"])
+
+        return (
+            docker_image,
+            cmd,
+            expect_json,
+            spec["repro_filename"],
+            list(spec["repro_cmd"]),
+        )
+
+    @staticmethod
+    def _make_sandbox_dir() -> str:
+        """
+        Create an ephemeral workspace directory under SANDBOX_SHARED_DIR when running
+        in a container so sibling containers can share files, otherwise use system tmp.
+        """
+        settings = get_settings()
+        shared = (getattr(settings, "sandbox_shared_dir", "") or "").strip()
+        if shared:
+            shared_path = Path(shared)
+            if shared_path.is_dir():
+                sandbox_dir = tempfile.mkdtemp(prefix="dara_docker_sandbox_", dir=str(shared_path))
+                try:
+                    os.chmod(sandbox_dir, 0o777)  # noqa: S103 — scoped ephemeral sandbox dir
+                except OSError:
+                    pass
+                return sandbox_dir
+        return tempfile.mkdtemp(prefix="dara_docker_sandbox_")
+
+    @staticmethod
+    def _resolve_host_bind_path(sandbox_dir: str) -> tuple[str | None, bool]:
+        """
+        Resolve the host-side bind mount path corresponding to `sandbox_dir`.
+        Returns `(host_path, is_bindable)`:
+          - On host execution (`sandbox_shared_dir` unset), returns `(sandbox_dir, True)`.
+          - In containerized workers with `sandbox_shared_dir` set, maps prefix to
+            `sandbox_host_dir` or auto-discovers mount `Source` via `docker.from_env()`.
+          - If no host mount backs `sandbox_dir`, returns `(None, False)` so caller uses
+            Docker SDK archive streaming (`put_archive` / `get_archive`).
+        """
+        settings = get_settings()
+        shared = (getattr(settings, "sandbox_shared_dir", "") or "").strip()
+        if not shared:
+            return sandbox_dir, True
+
+        sb_path = Path(sandbox_dir).resolve()
+        shared_path = Path(shared).resolve()
+        try:
+            rel = sb_path.relative_to(shared_path)
+        except ValueError:
+            return sandbox_dir, True
+
+        explicit_host = (getattr(settings, "sandbox_host_dir", "") or "").strip()
+        if explicit_host:
+            return f"{explicit_host.rstrip('/')}/{rel.as_posix()}", True
+
+        # Auto-discover host bind Source from our own container metadata
+        try:
+            import docker
+
+            client = docker.from_env()
+            cid = os.environ.get("HOSTNAME") or socket.gethostname()
+            container = client.containers.get(cid)
+            target_dest = shared_path.as_posix().rstrip("/")
+            for mount in container.attrs.get("Mounts", []):
+                dest = str(mount.get("Destination", "")).rstrip("/")
+                if dest == target_dest and mount.get("Source"):
+                    src = str(mount["Source"]).rstrip("/")
+                    return f"{src}/{rel.as_posix()}", True
+        except Exception as exc:
+            logger.debug("Sibling mount source lookup skipped (will stream archive): %s", exc)
+
+        return None, False
+
     async def _run_in_docker(
-        self, fix: Fix, repro_test_code: str | None = None
+        self,
+        fix: Fix,
+        repro_test_code: str | None = None,
+        language: str = "python",
+        test_command: str | None = None,
     ) -> SandboxResult:
-        """Spin up an isolated container, verify Fail-to-Pass if requested, and run pytest."""
+        """Spin up an isolated container, verify Fail-to-Pass if requested, and run tests."""
         t0 = time.perf_counter()
-        sandbox_dir = tempfile.mkdtemp(prefix="dara_docker_sandbox_")
+        lang = normalize_language(language)
+        docker_image, cmd, expect_json, repro_filename, repro_cmd = self._build_execution_plan(
+            lang, test_command=test_command, repro_test_code=repro_test_code
+        )
+        sandbox_dir = self._make_sandbox_dir()
         try:
             # Optional Fail-to-Pass pre-patch check
             repro_pre_failed = False
             if repro_test_code:
                 await asyncio.to_thread(
-                    self._prepare_sandbox, sandbox_dir, None, repro_test_code
+                    self._prepare_sandbox, sandbox_dir, None, repro_test_code, repro_filename
                 )
                 pre_res = await asyncio.to_thread(
-                    self._exec_docker,
+                    self._exec_docker_dispatch,
                     sandbox_dir,
-                    ["python", "-m", "pytest", "_dara_repro_test.py", "-q", "--timeout=30"],
+                    repro_cmd,
+                    docker_image,
+                    False,
                 )
                 if pre_res.passed:
                     return SandboxResult(
@@ -162,32 +342,24 @@ class SandboxRunner:
                     )
                 repro_pre_failed = True
                 shutil.rmtree(sandbox_dir, ignore_errors=True)
-                sandbox_dir = tempfile.mkdtemp(prefix="dara_docker_sandbox_")
+                sandbox_dir = self._make_sandbox_dir()
 
             await asyncio.to_thread(
-                self._prepare_sandbox, sandbox_dir, fix, repro_test_code
+                self._prepare_sandbox, sandbox_dir, fix, repro_test_code, repro_filename
             )
-            cmd = list(PYTEST_CMD)
-            if repro_test_code:
-                cmd = [
-                    "python",
-                    "-m",
-                    "pytest",
-                    "_dara_repro_test.py",
-                    "tests/",
-                    "-x",
-                    "--tb=short",
-                    "--json-report",
-                    "--json-report-file=/app/pytest_report.json",
-                    "--timeout=30",
-                    "-q",
-                ]
-            result = await asyncio.to_thread(self._exec_docker, sandbox_dir, cmd)
+            result = await asyncio.to_thread(
+                self._exec_docker_dispatch,
+                sandbox_dir,
+                cmd,
+                docker_image,
+                expect_json,
+            )
             result.used_docker = True
             if repro_test_code and repro_pre_failed and result.passed:
                 result.repro_verified = True
             logger.info(
-                "SandboxRunner[docker]: passed=%s repro=%s duration=%.1fs",
+                "SandboxRunner[docker/%s]: passed=%s repro=%s duration=%.1fs",
+                lang,
                 result.passed,
                 result.repro_verified,
                 time.perf_counter() - t0,
@@ -204,52 +376,198 @@ class SandboxRunner:
         finally:
             shutil.rmtree(sandbox_dir, ignore_errors=True)
 
-    def _exec_docker(self, sandbox_dir: str, cmd: list[str] | None = None) -> SandboxResult:
-        """Synchronous isolated Docker run (called via asyncio.to_thread)."""
-        try:
-            from testcontainers.core.container import DockerContainer  # type: ignore[import]
-        except ImportError as exc:
-            raise RuntimeError("testcontainers not installed") from exc
-
+    def _exec_docker_dispatch(
+        self,
+        sandbox_dir: str,
+        cmd: list[str],
+        docker_image: str,
+        expect_json: bool,
+    ) -> SandboxResult:
+        """
+        Dispatch to testcontainers `_exec_docker` when default Python args match
+        (preserving test mocks cleanly), or forward polyglot/archive config.
+        """
         settings = get_settings()
-        docker_image = getattr(settings, "sandbox_image", "dara-sandbox:latest")
-        timeout_sec = getattr(settings, "sandbox_timeout_seconds", 120)
-        report_path = Path(sandbox_dir) / "pytest_report.json"
-
-        container = (
-            DockerContainer(docker_image)
-            .with_volume_mapping(sandbox_dir, CONTAINER_WORKDIR, "rw")
-            .with_env("PYTHONPATH", CONTAINER_WORKDIR)
-            .with_env("PYTHONDONTWRITEBYTECODE", "1")
-            .with_command(" ".join(cmd or PYTEST_CMD))
-            .with_kwargs(network_mode="none")
-            .with_kwargs(mem_limit="512m", nano_cpus=500_000_000, pids_limit=128)
-            .with_kwargs(cap_drop=["ALL"])
-            .with_kwargs(security_opt=["no-new-privileges:true"])
+        default_img = getattr(settings, "sandbox_image", "dara-sandbox:latest")
+        if expect_json and docker_image == default_img:
+            return self._exec_docker(sandbox_dir, cmd)
+        return self._exec_docker(
+            sandbox_dir,
+            cmd,
+            docker_image=docker_image,
+            expect_json_report=expect_json,
         )
 
-        container.start()
+    def _exec_docker(
+        self,
+        sandbox_dir: str,
+        cmd: list[str] | None = None,
+        *,
+        docker_image: str | None = None,
+        expect_json_report: bool = True,
+    ) -> SandboxResult:
+        """Synchronous isolated Docker run (host bind mount or tar archive stream)."""
+        settings = get_settings()
+        resolved_image = docker_image or getattr(settings, "sandbox_image", "dara-sandbox:latest")
+        timeout_sec = getattr(settings, "sandbox_timeout_seconds", 120)
+        run_cmd = cmd or PYTEST_CMD
+        host_bind, can_bind = self._resolve_host_bind_path(sandbox_dir)
+
+        if can_bind and host_bind:
+            return self._exec_docker_bind(
+                sandbox_dir=sandbox_dir,
+                host_bind=host_bind,
+                cmd=run_cmd,
+                docker_image=resolved_image,
+                timeout_sec=timeout_sec,
+                expect_json_report=expect_json_report,
+            )
+        return self._exec_docker_archive(
+            sandbox_dir=sandbox_dir,
+            cmd=run_cmd,
+            docker_image=resolved_image,
+            timeout_sec=timeout_sec,
+            expect_json_report=expect_json_report,
+        )
+
+    @staticmethod
+    def _create_sandbox_container(
+        client: Any,
+        *,
+        docker_image: str,
+        cmd: list[str],
+        volumes: dict[str, dict[str, str]] | None = None,
+    ) -> Any:
+        """Create an isolated non-privileged container with strict security bounds."""
+        kwargs: dict[str, Any] = {
+            "image": docker_image,
+            "command": cmd,
+            "working_dir": CONTAINER_WORKDIR,
+            "environment": {
+                "PYTHONPATH": CONTAINER_WORKDIR,
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            "network_mode": "none",
+            "mem_limit": "512m",
+            "nano_cpus": 500_000_000,
+            "pids_limit": 128,
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+        }
+        if volumes:
+            kwargs["volumes"] = volumes
+        return client.containers.create(**kwargs)
+
+    def _exec_docker_bind(
+        self,
+        *,
+        sandbox_dir: str,
+        host_bind: str,
+        cmd: list[str],
+        docker_image: str,
+        timeout_sec: int,
+        expect_json_report: bool,
+    ) -> SandboxResult:
+        """
+        Run isolated sibling container directly via `docker.from_env()` with a
+        validated host-side volume bind mount (avoids Testcontainers Ryuk host-port
+        mismatch inside containerized workers).
+        """
+        import docker
+
+        client = docker.from_env()
+        report_path = Path(sandbox_dir) / "pytest_report.json"
+        container = self._create_sandbox_container(
+            client,
+            docker_image=docker_image,
+            cmd=cmd,
+            volumes={host_bind: {"bind": CONTAINER_WORKDIR, "mode": "rw"}},
+        )
+
         try:
-            wrapped = container.get_wrapped_container()
-            exit_info = wrapped.wait(timeout=timeout_sec)
+            container.start()
+            exit_info = container.wait(timeout=timeout_sec)
             exit_code = int(exit_info.get("StatusCode", 1))
-            raw_logs = container.get_logs()
-            stdout = raw_logs[0].decode("utf-8", errors="replace") if raw_logs[0] else ""
-            stderr = raw_logs[1].decode("utf-8", errors="replace") if raw_logs[1] else ""
-            full_log = (stdout + stderr)[:4000]
+            full_log = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")[
+                :4000
+            ]
         finally:
             try:
-                container.stop()
+                container.remove(force=True)
             except Exception:
                 pass
 
-        return self._parse_report(report_path, full_log, exit_code=exit_code)
+        if expect_json_report:
+            return self._parse_report(report_path, full_log, exit_code=exit_code)
+        return self._parse_non_json_result(full_log, exit_code=exit_code)
+
+    def _exec_docker_archive(
+        self,
+        *,
+        sandbox_dir: str,
+        cmd: list[str],
+        docker_image: str,
+        timeout_sec: int,
+        expect_json_report: bool,
+    ) -> SandboxResult:
+        """
+        Run isolated container via Docker SDK `put_archive` / `get_archive` so
+        sandboxed verification works even without host-side path mapping.
+        """
+        import docker
+
+        client = docker.from_env()
+        tar_buf = io.BytesIO()
+        sb_root = Path(sandbox_dir)
+        with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+            for item in sb_root.iterdir():
+                tf.add(str(item), arcname=item.name)
+        tar_buf.seek(0)
+
+        container = self._create_sandbox_container(
+            client,
+            docker_image=docker_image,
+            cmd=cmd,
+        )
+        report_path = sb_root / "pytest_report.json"
+        try:
+            container.put_archive(CONTAINER_WORKDIR, tar_buf.getvalue())
+            container.start()
+            exit_info = container.wait(timeout=timeout_sec)
+            exit_code = int(exit_info.get("StatusCode", 1))
+            full_log = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")[
+                :4000
+            ]
+
+            if expect_json_report:
+                try:
+                    chunks, _ = container.get_archive(f"{CONTAINER_WORKDIR}/pytest_report.json")
+                    out_buf = io.BytesIO(b"".join(chunks))
+                    with tarfile.open(fileobj=out_buf, mode="r") as tf:
+                        for member in tf.getmembers():
+                            if member.isfile():
+                                extracted = tf.extractfile(member)
+                                if extracted:
+                                    report_path.write_bytes(extracted.read())
+                                break
+                except Exception as exc:
+                    logger.debug("SandboxRunner archive report fetch skipped: %s", exc)
+        finally:
+            try:
+                container.remove(force=True)
+            except Exception:
+                pass
+
+        if expect_json_report:
+            return self._parse_report(report_path, full_log, exit_code=exit_code)
+        return self._parse_non_json_result(full_log, exit_code=exit_code)
 
     def _prepare_sandbox(
         self,
         sandbox_dir: str,
         fix: Fix | None,
         repro_test_code: str | None = None,
+        repro_filename: str = "_dara_repro_test.py",
     ) -> None:
         """Copy repo into sandbox_dir with strict path containment and apply patches."""
         sb = Path(sandbox_dir).resolve()
@@ -261,6 +579,7 @@ class SandboxRunner:
             ".mypy_cache",
             "admin_ui",
             "artisan-admin",
+            ".dara_sandbox",
         }
         for item in self.repo_path.iterdir():
             if item.name in skip:
@@ -272,7 +591,8 @@ class SandboxRunner:
                 shutil.copy2(item, dest)
 
         if repro_test_code:
-            (sb / "_dara_repro_test.py").write_text(repro_test_code, encoding="utf-8")
+            safe_repro = safe_join(sb, repro_filename)
+            safe_repro.write_text(repro_test_code, encoding="utf-8")
 
         if fix is None:
             return
@@ -326,9 +646,27 @@ class SandboxRunner:
                 return True
         return False
 
-    def _parse_report(
-        self, report_path: Path, raw_log: str, exit_code: int = 0
-    ) -> SandboxResult:
+    @staticmethod
+    def _parse_non_json_result(raw_log: str, exit_code: int = 0) -> SandboxResult:
+        """Result parser for polyglot/custom commands (strict exit_code == 0 gate)."""
+        passed = exit_code == 0
+        tr = TestRunResult(
+            passed=passed,
+            test_count=1 if passed else 0,
+            tests_passed=1 if passed else 0,
+            tests_failed=0 if passed else 1,
+            coverage_pct=None,
+            duration_ms=0,
+            failures=[] if passed else [{"nodeid": "sandbox_cmd", "message": raw_log[:300]}],
+            raw_output=raw_log[:2000],
+        )
+        return SandboxResult(
+            passed=passed,
+            failure_log="" if passed else (raw_log[:2000] or f"Command exited {exit_code}"),
+            test_result=tr,
+        )
+
+    def _parse_report(self, report_path: Path, raw_log: str, exit_code: int = 0) -> SandboxResult:
         if not report_path.exists():
             # Fail closed when no JSON report was generated
             return SandboxResult(
@@ -349,9 +687,7 @@ class SandboxRunner:
                 for t in data.get("tests", [])
                 if t.get("outcome") == "failed"
             ]
-            failure_text = "\n".join(
-                f"{f['nodeid']}: {f['message']}" for f in failures
-            )[:3000]
+            failure_text = "\n".join(f"{f['nodeid']}: {f['message']}" for f in failures)[:3000]
             tr = TestRunResult(
                 passed=(exit_code == 0 and failed_cnt == 0),
                 test_count=total_cnt,
@@ -375,7 +711,7 @@ class SandboxRunner:
             )
 
     async def _docker_ok(self) -> bool:
-        """Check if Docker daemon is reachable."""
+        """Check if Docker daemon is reachable via CLI or Docker SDK ping."""
         if self._docker_available is not None:
             return self._docker_available
         try:
@@ -389,6 +725,17 @@ class SandboxRunner:
             self._docker_available = proc.returncode == 0
         except Exception:
             self._docker_available = False
+
+        if not self._docker_available:
+            try:
+                import docker
+
+                self._docker_available = bool(
+                    await asyncio.to_thread(lambda: docker.from_env().ping())
+                )
+            except Exception:
+                self._docker_available = False
+
         logger.info("SandboxRunner: docker_available=%s", self._docker_available)
         return self._docker_available
 

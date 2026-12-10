@@ -7,6 +7,7 @@ Unit tests for:
   - BlastRadiusAnalyzer (risk classification, API contract detection, consumer tests)
   - Polyglot ASTChunker (Go, TypeScript, fallback)
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -37,19 +38,26 @@ SAMPLE_PR_BODY = (
 
 def make_patch(file_path: str = "app/main.py", diff: str = "+x = 1\n") -> PatchFile:
     return PatchFile(
-        file_path=file_path, unified_diff=diff,
-        lines_changed=1, change_description="test",
+        file_path=file_path,
+        unified_diff=diff,
+        lines_changed=1,
+        change_description="test",
     )
 
 
 def make_fix(patches=None) -> Fix:
     patches = patches or [make_patch()]
     return Fix(
-        error_id="err-001", patches=patches,
-        total_files_changed=len(patches), total_lines_changed=1,
-        fix_explanation="test fix", suggested_tests=[],
-        confidence_retained=0.8, regression_risk="low",
-        strategy="llm_single_file", llm_provider="groq",
+        error_id="err-001",
+        patches=patches,
+        total_files_changed=len(patches),
+        total_lines_changed=1,
+        fix_explanation="test fix",
+        suggested_tests=[],
+        confidence_retained=0.8,
+        regression_risk="low",
+        strategy="llm_single_file",
+        llm_provider="groq",
     )
 
 
@@ -66,8 +74,8 @@ def _make_processor(qdrant=None, neo4j=None, postgres=None, memory=None):
 # Feature 3: RLHF — PRFeedbackProcessor
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestPRFeedbackProcessor:
 
+class TestPRFeedbackProcessor:
     @pytest.mark.asyncio
     async def test_pr_merged_marks_highly_reliable(self):
         """Merged PR → Qdrant outcome=highly_reliable, Neo4j acceptance++."""
@@ -84,9 +92,7 @@ class TestPRFeedbackProcessor:
         err_row.error_class = "NullPointerException"
         mock_postgres.get_error.return_value = err_row
 
-        processor = _make_processor(
-            qdrant=mock_qdrant, neo4j=mock_neo4j, postgres=mock_postgres
-        )
+        processor = _make_processor(qdrant=mock_qdrant, neo4j=mock_neo4j, postgres=mock_postgres)
         result = await processor.on_pr_merged(SAMPLE_PR_BODY, pr_number=42)
 
         assert result.fix_id == SAMPLE_FIX_ID
@@ -118,9 +124,7 @@ class TestPRFeedbackProcessor:
         err_row.error_class = "IndexError"
         mock_postgres.get_error.return_value = err_row
 
-        processor = _make_processor(
-            qdrant=mock_qdrant, neo4j=mock_neo4j, postgres=mock_postgres
-        )
+        processor = _make_processor(qdrant=mock_qdrant, neo4j=mock_neo4j, postgres=mock_postgres)
         result = await processor.on_pr_closed(SAMPLE_PR_BODY, pr_number=43)
 
         assert result.event_type == "closed"
@@ -149,13 +153,9 @@ class TestPRFeedbackProcessor:
         err_row.error_class = "TypeError"
         mock_postgres.get_error.return_value = err_row
 
-        processor = _make_processor(
-            qdrant=mock_qdrant, postgres=mock_postgres, memory=mock_memory
-        )
+        processor = _make_processor(qdrant=mock_qdrant, postgres=mock_postgres, memory=mock_memory)
         review_comment = "The null check is missing in the handler. Please add it."
-        result = await processor.on_changes_requested(
-            SAMPLE_PR_BODY, review_comment, pr_number=44
-        )
+        result = await processor.on_changes_requested(SAMPLE_PR_BODY, review_comment, pr_number=44)
 
         assert result.event_type == "changes_requested"
         assert result.qdrant_updated is True
@@ -198,12 +198,13 @@ class TestPRFeedbackProcessor:
 # Feature 3: Webhook HMAC verification
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestGitHubWebhookEndpoint:
 
+class TestGitHubWebhookEndpoint:
     def _make_client(self):
         from fastapi import FastAPI
 
         from api.routes.webhook_github import router
+
         app = FastAPI()
         app.include_router(router)
         return TestClient(app, raise_server_exceptions=False)
@@ -283,8 +284,8 @@ class TestGitHubWebhookEndpoint:
 # Feature 4: Blast Radius Analyzer
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestBlastRadiusAnalyzer:
 
+class TestBlastRadiusAnalyzer:
     @pytest.mark.asyncio
     async def test_low_risk_single_downstream(self):
         """1 downstream service, no API contract → risk=low."""
@@ -343,7 +344,7 @@ class TestBlastRadiusAnalyzer:
         mock_neo4j = AsyncMock()
         mock_neo4j.get_downstream_services.return_value = [
             {"service": f"svc-{i}", "hop_count": 1, "call_count": 10}
-            for i in range(4)   # 4 downstream services
+            for i in range(4)  # 4 downstream services
         ]
         mock_neo4j.get_callers.return_value = []
 
@@ -382,9 +383,14 @@ class TestBlastRadiusAnalyzer:
         fix = make_fix([make_patch("api/routes/charge.py", route_diff)])
 
         from validation.test_runner import TestRunResult
+
         mock_tr = TestRunResult(
-            passed=True, test_count=5, tests_passed=5,
-            tests_failed=0, coverage_pct=None, duration_ms=200,
+            passed=True,
+            test_count=5,
+            tests_passed=5,
+            tests_failed=0,
+            coverage_pct=None,
+            duration_ms=200,
         )
 
         analyzer = BlastRadiusAnalyzer(neo4j=mock_neo4j, repo_path=".")
@@ -410,8 +416,8 @@ class TestBlastRadiusAnalyzer:
 # Feature 4b: Polyglot AST Chunker
 # ──────────────────────────────────────────────────────────────────────────────
 
-class TestPolyglotASTChunker:
 
+class TestPolyglotASTChunker:
     def test_python_file_produces_function_chunks(self):
         chunker = ASTChunker()
         source = """\
