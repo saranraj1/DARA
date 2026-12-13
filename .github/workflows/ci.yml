@@ -31,7 +31,8 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install ruff
-        run: pip install "ruff>=0.4.0"
+        # Pin to local Poetry ruff version so format-check never drifts on upstream releases
+        run: pip install "ruff==0.15.20"
 
       - name: Run ruff check
         run: ruff check . --output-format=github
