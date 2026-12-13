@@ -122,10 +122,10 @@ flowchart LR
 - **NEVER** lower `--cov-fail-under=50` or relax Ruff/ESLint/TSC rules in CI.
 
 #### Acceptance & Exit Criteria
-- [ ] `scripts/measure_baseline.py` runs end-to-end and outputs valid `artifacts/measurements/baseline_ew0.json`.
-- [ ] `git status --short` clean on `feat/production-readiness-p0-p2`.
-- [ ] [.github/workflows/ci.yml](.github/workflows/ci.yml) passes completely on GitHub Actions after approved push.
-- [ ] `docs/agent-memory/CURRENT_STATUS.md` updated with `EW-0` scorecard commit SHA.
+- [x] `scripts/measure_baseline.py` runs end-to-end and outputs valid `artifacts/measurements/baseline_ew0.json` (`414 passed`, `58.27%` coverage, `298.88 kB` entry JS).
+- [x] `git status --short` clean on `feat/production-readiness-p0-p2`.
+- [x] [.github/workflows/ci.yml](.github/workflows/ci.yml) passes completely on GitHub Actions after approved push (`DARA CI` run `49126125607`: `6/6` jobs `success`).
+- [x] `docs/agent-memory/CURRENT_STATUS.md` updated with `EW-0` scorecard commit SHA (`42a1b40` / `6a2da07`).
 
 #### Minimum Acceptable Risk & Rollback
 - *Accepted Risk:* Exposing transient GitHub runner dependency/Docker caching timing issues (fix runner caching without weakening assertions).

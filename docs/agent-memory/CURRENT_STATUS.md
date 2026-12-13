@@ -21,3 +21,4 @@
 - **Baseline Harness (`scripts/measure_baseline.py` + `tests/test_measure_baseline.py`):** Captured [`artifacts/measurements/baseline_ew0.json`](../../artifacts/measurements/baseline_ew0.json):
   - Tests: `414 passed, 0 failed` (`261.65s`), `58.27%` total coverage (`github_pr.py` `53.4%`, `sandbox_runner.py` `55.31%`, `webhooks.py` `22.86%`, `admin.py` `23.44%`, `storage/postgres.py` `28.21%`).
   - Frontend (`artisan-admin`): `ui_entry_kb = 298.88` (`index-DkfNebt1.js`), `15` JS chunks (`986.19 kB` total JS, `68.46 kB` CSS).
+  - **GitHub Actions CI (`DARA CI`):** Run [`49126125607`](https://github.com/saranraj1/DARA/actions/runs/49126125607) on `feat/production-readiness-p0-p2` (`6a2da07`) passed all 6 jobs (`Lint (ruff)` pinned to `ruff==0.15.20`, `Unit Tests (coverage >=50%)`, `Frontend (artisan-admin)`, `Docker, Compose & Monitoring Config`, `Env Validation Script`, `Demo Smoke (light mode)`).
