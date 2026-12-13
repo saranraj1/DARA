@@ -13,3 +13,11 @@
 
 - **Live Browser UI QA (`http://localhost:8082`):** Verified via Chromium (`browser` subagent `cd0034f7`, `BROWSER_HOST_FACTS`): unauthenticated `/` -> `/login` redirect without `/api/v1/admin/*` or `401` calls; live JWT login (`dara`) -> Dashboard KPIs (`40` errors, `17` fixed / `43% resolution`, `16` pending, `2` escalated, `56%` avg confidence, `100/100` api health), `/errors` (`40 of 40`, showing `dara-e2e-local` / `logic_error`), `/fixes` (`19` fixes), and `/strategy` (`18` variants, `repo repair policies`) with `0` console errors and `0` HTTP `>= 400` responses; expired-JWT `localStorage` cleanup verified in Vitest (`admin-flows.test.tsx`, `6/6`).
 - **Stopped Non-DARA Containers:** `adapterra_postgres`, `adapterra_minio`, `pcos-production-*`, `dara_elasticsearch`, and `dara_kibana` remain stopped so Docker Desktop fits within its `1.86 GiB` VM RAM limit.
+
+
+## Phase `EW-0` — Baseline Freeze, Measurement Harness & Target Repo Bootstrap (`2026-12-13`)
+- **Disposable Target Repo (`saranraj1/dara-sandbox-target`):** Seeded with pure-stdlib Python + `pytest` suite (`12` files, `10/10` local tests passing). Discovered GitHub repo uses `object-format=sha256` (`db0e262c9bcf`); updated `.github/workflows/ci.yml` on target repo (`3d541ad`) to check out via `git clone` and verified `Target CI` (`completed` / `success`).
+- **DARA CI Triggers:** Updated [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) to run on `push` to `feat/**` and `workflow_dispatch`.
+- **Baseline Harness (`scripts/measure_baseline.py` + `tests/test_measure_baseline.py`):** Captured [`artifacts/measurements/baseline_ew0.json`](../../artifacts/measurements/baseline_ew0.json):
+  - Tests: `414 passed, 0 failed` (`261.65s`), `58.27%` total coverage (`github_pr.py` `53.4%`, `sandbox_runner.py` `55.31%`, `webhooks.py` `22.86%`, `admin.py` `23.44%`, `storage/postgres.py` `28.21%`).
+  - Frontend (`artisan-admin`): `ui_entry_kb = 298.88` (`index-DkfNebt1.js`), `15` JS chunks (`986.19 kB` total JS, `68.46 kB` CSS).

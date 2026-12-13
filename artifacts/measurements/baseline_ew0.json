@@ -1,0 +1,42 @@
+{
+  "phase": "EW-0",
+  "captured_at_utc": "2026-12-13T14:59:13.495050+00:00",
+  "git": {
+    "git_sha": "39a3cf9875594cf42c46148320bbfb12a9ce78ba",
+    "git_branch": "feat/production-readiness-p0-p2",
+    "dirty_files_count": 4,
+    "working_tree_clean": false
+  },
+  "tests": {
+    "skipped": false,
+    "exit_code": 0,
+    "duration_s": 261.65,
+    "passed": 414,
+    "failed": 0,
+    "errors": 0,
+    "skipped_tests": 0,
+    "coverage_pct": 58.27,
+    "key_module_coverage_pct": {
+      "output/github_pr.py": 53.4,
+      "validation/sandbox_runner.py": 55.31,
+      "api/routers/webhooks.py": 22.86,
+      "api/routers/admin.py": 23.44,
+      "storage/postgres.py": 28.21
+    }
+  },
+  "frontend": {
+    "dist_present": true,
+    "ui_entry_file": "index-DkfNebt1.js",
+    "ui_entry_kb": 298.88,
+    "ui_chunk_count": 15,
+    "ui_total_js_kb": 986.19,
+    "ui_total_css_kb": 68.46
+  },
+  "docker": {
+    "docker_available": false,
+    "images": {}
+  },
+  "live": {
+    "live_checked": false
+  }
+}

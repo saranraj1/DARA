@@ -218,7 +218,8 @@ flowchart LR
 - Coverage: `api/routers/webhooks.py >= 70%`, `output/github_pr.py >= 75%`.
 
 #### Strict Agent Notes
-- **HARD REPO GUARD:** Before executing any live GitHub API call, print and assert `repo_full_name` matches the user-approved disposable test repo; **NEVER** run live writes against `saranraj1/PORTFOLIO`.
+- **HARD REPO GUARD:** Before executing any live GitHub API call, print and assert `repo_full_name` matches the user-approved disposable test repo (`saranraj1/dara-sandbox-target`); **NEVER** run live writes against `saranraj1/PORTFOLIO`.
+- **SHA-256 Git Object Format:** `saranraj1/dara-sandbox-target` uses `object-format=sha256` (`64`-hex commit SHAs on `main` starting at `db0e262c9bcf`); ensure all commit-SHA parsers/validators accept 40–64 hex characters (`[0-9a-f]{40,64}`).
 - Keep `repair_mode="draft_only"` strictly enforced (`draft=True`).
 - Never print `.pem` key contents, installation tokens, or `GITHUB_PAT` into logs, diffs, or PR comments.
 

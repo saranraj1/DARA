@@ -2,9 +2,10 @@ name: DARA CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "feat/**"]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 # Cancel in-progress runs for the same branch
 concurrency:
