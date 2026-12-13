@@ -76,6 +76,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: poetry.lock
 
       - name: Install Poetry
         run: pip install "poetry>=1.8.0"
@@ -193,8 +194,6 @@ jobs:
     name: "Demo Smoke (light mode)"
     runs-on: ubuntu-latest
     needs: unit-tests
-    # Only run if GROQ_API_KEY secret is available
-    if: ${{ secrets.GROQ_API_KEY != '' }}
     env:
       GROQ_API_KEY:              ${{ secrets.GROQ_API_KEY }}
       GOOGLE_API_KEY:            "stub-google-key"
@@ -213,24 +212,40 @@ jobs:
       NEO4J_PASSWORD:            "dara_dev"
 
     steps:
+      - name: Check GROQ_API_KEY secret availability
+        id: check_secret
+        run: |
+          if [ -n "${GROQ_API_KEY}" ]; then
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.check_secret.outputs.has_key == 'true'
 
       - name: Set up Python ${{ env.PYTHON_VERSION }}
+        if: steps.check_secret.outputs.has_key == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: poetry.lock
 
       - name: Install Poetry
+        if: steps.check_secret.outputs.has_key == 'true'
         run: pip install "poetry>=1.8.0"
 
       - name: Configure Poetry
+        if: steps.check_secret.outputs.has_key == 'true'
         run: poetry config virtualenvs.create false
 
       - name: Install dependencies
+        if: steps.check_secret.outputs.has_key == 'true'
         run: poetry install --no-interaction --no-root
 
       - name: Run demo in light mode (no infra)
+        if: steps.check_secret.outputs.has_key == 'true'
         run: poetry run python run_demo.py --light
         timeout-minutes: 5
 
