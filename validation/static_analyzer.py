@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,9 +11,152 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from monitoring.metrics import patch_guard_blocks_total
 from patch.workspace_manager import safe_join
 
 logger = logging.getLogger(__name__)
+
+_BROAD_EXCEPT_INLINE_RE = re.compile(
+    r"^except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:\s*"
+    r"(?:pass|return(?:\s+(?:None|False|\[\]|\{\}))?)\s*(?:#.*)?$"
+)
+_BROAD_EXCEPT_HEADER_RE = re.compile(
+    r"^except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:\s*(?:#.*)?$"
+)
+_SILENT_STMT_RE = re.compile(r"^(?:pass|return(?:\s+(?:None|False|\[\]|\{\}))?|\.\.\.)\s*(?:#.*)?$")
+_LOGGING_OR_RAISE_RE = re.compile(r"\b(?:raise|logger|logging|log|warnings\.warn|print)\b")
+_JS_EMPTY_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+_SKIP_MARKERS = (
+    "@pytest.mark.skip",
+    "@pytest.mark.skipif",
+    "@unittest.skip",
+    "pytest.skip(",
+    "it.skip(",
+    "test.skip(",
+    "describe.skip(",
+    "t.Skip(",
+    "t.SkipNow(",
+)
+_TRIVIAL_ASSERT_RE = re.compile(r"^assert\s+True\s*(?:#.*)?$")
+_BLANKET_PRAGMA_RE = re.compile(r"(?:#\s*noqa\s*$|#\s*type:\s*ignore\s*$)")
+
+
+def analyze_diff_for_spec_gaming(unified_diff: str, file_path: str = "") -> list[dict]:
+    """
+    Scan added lines (`+`) in a unified diff for LLM specification-gaming patterns:
+      - SPEC001 (`exception_swallow`): broad except/catch that silently passes or returns None/False
+      - SPEC002 (`skip_added`): added pytest/unittest/Vitest/Go test skip markers
+      - SPEC003 (`assertion_suppressed`): standalone `assert True` or blanket `# noqa`/`# type: ignore`
+    """
+    if not unified_diff or not unified_diff.strip():
+        return []
+
+    added_entries: list[tuple[int, str, int]] = []  # (line_no, text, indent)
+    line_no = 0
+    for raw in unified_diff.splitlines():
+        if raw.startswith("@@"):
+            m = re.search(r"\+(\d+)", raw)
+            if m:
+                line_no = int(m.group(1))
+            continue
+        if raw.startswith(("+++", "---")):
+            continue
+        if raw.startswith("+"):
+            text = raw[1:]
+            indent = len(text) - len(text.lstrip(" \t"))
+            added_entries.append((line_no, text, indent))
+            line_no += 1
+        elif not raw.startswith("-"):
+            line_no += 1
+
+    findings: list[dict] = []
+    idx = 0
+    n = len(added_entries)
+    while idx < n:
+        ln, text, indent = added_entries[idx]
+        stripped = text.strip()
+
+        if not stripped:
+            idx += 1
+            continue
+
+        # SPEC001: inline or multi-line broad exception swallow
+        if _BROAD_EXCEPT_INLINE_RE.match(stripped) or _JS_EMPTY_CATCH_RE.search(stripped):
+            findings.append(
+                {
+                    "code": "SPEC001",
+                    "reason": "exception_swallow",
+                    "message": "Broad exception/catch silently swallows failure",
+                    "line": ln,
+                    "file_path": file_path,
+                    "severity": "error",
+                }
+            )
+            idx += 1
+            continue
+
+        if _BROAD_EXCEPT_HEADER_RE.match(stripped):
+            body_lines: list[str] = []
+            look = idx + 1
+            while look < n and look <= idx + 4:
+                _, next_text, next_indent = added_entries[look]
+                next_stripped = next_text.strip()
+                if not next_stripped or next_stripped.startswith("#"):
+                    look += 1
+                    continue
+                if next_indent <= indent:
+                    break
+                body_lines.append(next_stripped)
+                look += 1
+            if (
+                body_lines
+                and all(_SILENT_STMT_RE.match(b) for b in body_lines)
+                and not any(_LOGGING_OR_RAISE_RE.search(b) for b in body_lines)
+            ):
+                findings.append(
+                    {
+                        "code": "SPEC001",
+                        "reason": "exception_swallow",
+                        "message": "Broad except block silently swallows exception without logging or re-raising",
+                        "line": ln,
+                        "file_path": file_path,
+                        "severity": "error",
+                    }
+                )
+                idx = look
+                continue
+
+        # SPEC002: added test skip markers
+        if any(marker in stripped for marker in _SKIP_MARKERS):
+            findings.append(
+                {
+                    "code": "SPEC002",
+                    "reason": "skip_added",
+                    "message": "Added test skip directive masks failures instead of fixing root cause",
+                    "line": ln,
+                    "file_path": file_path,
+                    "severity": "error",
+                }
+            )
+            idx += 1
+            continue
+
+        # SPEC003: trivial assert True or blanket suppression pragmas (non-blocking warning)
+        if _TRIVIAL_ASSERT_RE.match(stripped) or _BLANKET_PRAGMA_RE.search(text):
+            findings.append(
+                {
+                    "code": "SPEC003",
+                    "reason": "assertion_suppressed",
+                    "message": "Added trivial `assert True` or blanket linter/type suppression",
+                    "line": ln,
+                    "file_path": file_path,
+                    "severity": "warning",
+                }
+            )
+
+        idx += 1
+
+    return findings
 
 
 @dataclass
@@ -59,6 +203,7 @@ class StaticAnalyzer:
                 safe_join(Path(".").resolve(), file_path)
             except ValueError:
                 logger.warning("StaticAnalyzer: suspicious file_path rejected: %s", file_path)
+                patch_guard_blocks_total.labels(reason="path_escape").inc()
                 return StaticAnalysisResult(
                     passed=False,
                     tool="security_guard",

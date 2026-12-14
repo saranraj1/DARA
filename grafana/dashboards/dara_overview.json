@@ -126,6 +126,36 @@
       "targets": [
         {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (key_type) (rate(dara_rate_limit_hits_total[5m]))", "legendFormat": "{{key_type}}", "refId": "A"}
       ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Sandbox Runs by Outcome & Language",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 28},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (language, outcome) (rate(dara_sandbox_runs_total[5m]))", "legendFormat": "{{language}} {{outcome}}", "refId": "A"}
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Guard Blocks by Reason (24h)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 28},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (reason) (increase(dara_patch_guard_blocks_total[24h]))", "legendFormat": "{{reason}}", "refId": "A"}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "LLM Token Burn (24h)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 28},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (provider, token_type) (increase(dara_llm_tokens_total[24h]))", "legendFormat": "{{provider}} {{token_type}}", "refId": "A"}
+      ]
     }
   ]
 }

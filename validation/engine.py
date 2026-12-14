@@ -14,8 +14,13 @@ import time
 from dataclasses import dataclass, field
 
 from api.models.agent_schemas import Fix
+from monitoring.metrics import patch_guard_blocks_total
 from validation.sandbox_runner import SandboxResult, SandboxRunner
-from validation.static_analyzer import StaticAnalysisResult, StaticAnalyzer
+from validation.static_analyzer import (
+    StaticAnalysisResult,
+    StaticAnalyzer,
+    analyze_diff_for_spec_gaming,
+)
 from validation.test_runner import TestRunResult
 
 logger = logging.getLogger(__name__)
@@ -98,6 +103,21 @@ class ValidationEngine:
         for patch in fix.patches:
             if not patch.unified_diff:
                 continue
+            spec_findings = analyze_diff_for_spec_gaming(
+                patch.unified_diff, file_path=patch.file_path
+            )
+            for sf in spec_findings:
+                all_findings.append(sf)
+                if sf.get("severity") == "error":
+                    total_errors += 1
+                    all_passed = False
+                    patch_guard_blocks_total.labels(reason=sf.get("reason", "spec_gaming")).inc()
+                    report.blocking_issues.append(
+                        f"[{sf['code']}] {sf['message']} ({patch.file_path}:{sf['line']})"
+                    )
+                else:
+                    total_warnings += 1
+
             patched_content = self._extract_patched_content(patch.unified_diff)
             if not patched_content:
                 continue
@@ -120,12 +140,26 @@ class ValidationEngine:
                 elif sa.raw_output:
                     report.blocking_issues.append(sa.raw_output[:200])
 
-        if len(sa_results) == 1:
+        has_spec_findings = any(f.get("code", "").startswith("SPEC") for f in all_findings)
+        if len(sa_results) == 1 and not has_spec_findings:
             report.static_analysis = sa_results[0]
-        elif len(sa_results) > 1:
+        elif len(sa_results) == 1:
+            report.static_analysis = StaticAnalysisResult(
+                passed=all_passed and sa_results[0].passed,
+                tool=sa_results[0].tool,
+                findings=all_findings,
+                error_count=total_errors,
+                warning_count=total_warnings,
+                duration_ms=sa_results[0].duration_ms,
+                raw_output=sa_results[0].raw_output,
+            )
+        elif len(sa_results) > 1 or all_findings:
+            tools = sorted(
+                {s.tool for s in sa_results} | ({"spec_guard"} if all_findings else set())
+            )
             report.static_analysis = StaticAnalysisResult(
                 passed=all_passed,
-                tool=",".join(sorted({s.tool for s in sa_results})),
+                tool=",".join(tools),
                 findings=all_findings,
                 error_count=total_errors,
                 warning_count=total_warnings,

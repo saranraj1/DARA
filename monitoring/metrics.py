@@ -217,3 +217,43 @@ def estimate_llm_cost_usd(
     """
     input_price, output_price = LLM_PRICING_USD_PER_1M.get(provider, (0.0, 0.0))
     return prompt_tokens / 1_000_000 * input_price + completion_tokens / 1_000_000 * output_price
+
+
+# ── Engineering Wedge Telemetry (EW-1+) ──────────────────────────────────────
+
+sandbox_runs_total = Counter(
+    "dara_sandbox_runs_total",
+    "Isolated Docker sandbox verification runs by language, mount mode, and outcome",
+    ["language", "mode", "outcome"],  # outcome: passed | failed | error | tamper_blocked
+)
+
+sandbox_duration_seconds = Histogram(
+    "dara_sandbox_duration_seconds",
+    "Isolated Docker sandbox execution duration in seconds",
+    ["language"],
+    buckets=[0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0],
+)
+
+repro_fail_to_pass_total = Counter(
+    "dara_repro_fail_to_pass_total",
+    "Fail-to-Pass reproduction test lifecycle outcomes",
+    ["outcome"],  # verified | pre_passed_aborted | post_failed
+)
+
+patch_guard_blocks_total = Counter(
+    "dara_patch_guard_blocks_total",
+    "Fixes blocked by verification integrity or anti-spec-gaming guards",
+    ["reason"],  # test_file_tamper | exception_swallow | skip_added | path_escape
+)
+
+pr_outcomes_total = Counter(
+    "dara_pr_outcomes_total",
+    "Pull request creation and review outcomes by mode",
+    ["mode", "outcome"],  # opened | merged | changes_requested | closed_rejected | reverted
+)
+
+pipeline_cost_usd_total = Counter(
+    "dara_pipeline_cost_usd_total",
+    "Attributed LLM spend in USD by provider",
+    ["provider"],
+)

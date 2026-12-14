@@ -213,6 +213,10 @@ class PipelineSettings(BaseSettings):
         default=True,
         description="Enable ReviewerAgent quality and security approval gate",
     )
+    enable_immutable_test_lock: bool = Field(
+        default=True,
+        description="Block patches that create, modify, or delete locked test files when allow_test_edits=False",
+    )
 
 
 class Settings(

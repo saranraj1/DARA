@@ -112,6 +112,9 @@ def collect_pytest_baseline(skip: bool = False) -> dict[str, Any]:
             for key in (
                 "output/github_pr.py",
                 "validation/sandbox_runner.py",
+                "validation/static_analyzer.py",
+                "validation/engine.py",
+                "monitoring/metrics.py",
                 "api/routers/webhooks.py",
                 "api/routers/admin.py",
                 "storage/postgres.py",
@@ -263,7 +266,10 @@ def collect_live_runtime(api_base: str, iterations: int = 5) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture DARA Phase EW-0 quantitative baseline.")
+    parser = argparse.ArgumentParser(description="Capture DARA Phase EW quantitative scorecard.")
+    parser.add_argument(
+        "--phase", default="EW-0", help="Phase identifier for scorecard (e.g. EW-0, EW-1)"
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--skip-pytest", action="store_true", help="Skip running full pytest suite")
     parser.add_argument(
@@ -276,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     scorecard: dict[str, Any] = {
-        "phase": "EW-0",
+        "phase": args.phase,
         "captured_at_utc": datetime.now(UTC).isoformat(),
         "git": collect_git_metadata(),
         "tests": collect_pytest_baseline(skip=args.skip_pytest),

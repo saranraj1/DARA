@@ -11,10 +11,12 @@ Docker SDK archive-streaming fallback. Never falls back to host test execution.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -27,6 +29,12 @@ from typing import Any
 
 from api.models.agent_schemas import Fix, RootCauseResult
 from config.settings import get_settings
+from monitoring.metrics import (
+    patch_guard_blocks_total,
+    repro_fail_to_pass_total,
+    sandbox_duration_seconds,
+    sandbox_runs_total,
+)
 from patch.workspace_manager import safe_join
 from validation.test_runner import TestRunResult
 
@@ -59,7 +67,7 @@ _LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
     "node": {
         "image_attr": "sandbox_node_image",
         "default_image": "node:20-alpine",
-        "cmd": ["sh", "-c", "npm test -- --run"],
+        "cmd": ["sh", "-c", "npm test"],
         "repro_filename": "_dara_repro.test.mjs",
         "repro_cmd": ["node", "--test", "_dara_repro.test.mjs"],
         "json_report": False,
@@ -67,7 +75,7 @@ _LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
     "typescript": {
         "image_attr": "sandbox_node_image",
         "default_image": "node:20-alpine",
-        "cmd": ["sh", "-c", "npx tsc --noEmit && npm test -- --run"],
+        "cmd": ["sh", "-c", "npx tsc --noEmit && npm test"],
         "repro_filename": "_dara_repro.test.mjs",
         "repro_cmd": ["node", "--test", "_dara_repro.test.mjs"],
         "json_report": False,
@@ -81,6 +89,74 @@ _LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
         "json_report": False,
     },
 }
+
+_SKIP_SANDBOX_DIRS = {
+    ".git",
+    "__pycache__",
+    ".venv",
+    "node_modules",
+    ".mypy_cache",
+    "admin_ui",
+    "artisan-admin",
+    ".dara_sandbox",
+}
+
+
+class TamperBlockedError(RuntimeError):
+    """Raised when a patch attempts to tamper with locked test files."""
+
+
+def _is_test_file(rel_path: str) -> bool:
+    """Return True if a workspace-relative path identifies a test file."""
+    clean = (rel_path or "").replace("\\", "/").lstrip("/")
+    if not clean:
+        return False
+    parts = [p for p in clean.split("/") if p]
+    if not parts:
+        return False
+    if any(seg.lower() in {"tests", "test", "__tests__"} for seg in parts[:-1]):
+        return True
+    name = parts[-1].lower()
+    if name.startswith("test_") and name.endswith(".py"):
+        return True
+    if name.endswith(("_test.py", "_test.go")):
+        return True
+    return ".test." in name or ".spec." in name
+
+
+def _snapshot_test_hashes(
+    sb_root: Path, exclude_rel_paths: set[str] | None = None
+) -> dict[str, str]:
+    """Compute SHA-256 digests for all test files under `sb_root`."""
+    excludes = {p.replace("\\", "/").lstrip("/") for p in (exclude_rel_paths or set()) if p}
+    hashes: dict[str, str] = {}
+    if not sb_root.exists():
+        return hashes
+    for root_str, dirnames, filenames in os.walk(sb_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_SANDBOX_DIRS)
+        root_path = Path(root_str)
+        for fname in sorted(filenames):
+            fpath = root_path / fname
+            rel = fpath.relative_to(sb_root).as_posix()
+            if rel in excludes:
+                continue
+            if _is_test_file(rel):
+                hashes[rel] = hashlib.sha256(fpath.read_bytes()).hexdigest()
+    return hashes
+
+
+def _extract_diff_touched_paths(unified_diff: str) -> list[str]:
+    """Extract target file paths from git/unified diff headers (`--- a/...`, `+++ b/...`)."""
+    paths: list[str] = []
+    for raw in (unified_diff or "").splitlines():
+        m = re.match(r"^(?:---|\+\+\+)\s+(?:[ab]/)?(.+)$", raw)
+        if not m:
+            continue
+        candidate = m.group(1).strip().split("\t", 1)[0]
+        if candidate and candidate != "/dev/null":
+            paths.append(candidate.replace("\\", "/").lstrip("/"))
+    return paths
+
 
 _LANGUAGE_ALIASES = {
     "py": "python",
@@ -129,6 +205,7 @@ class SandboxRunner:
         repro_test_code: str | None = None,
         language: str = "python",
         test_command: str | None = None,
+        allow_test_edits: bool = False,
     ) -> SandboxResult:
         """
         Run the sandbox loop. If `repro_test_code` is supplied, first confirms
@@ -137,6 +214,7 @@ class SandboxRunner:
         error = error or {}
         current_fix = fix
         last_failure = ""
+        last_used_docker = True
         settings = get_settings()
         max_iter = MAX_ITERATIONS if settings.enable_self_healing else 1
         actual_iterations = 0
@@ -156,12 +234,21 @@ class SandboxRunner:
             actual_iterations = iteration
             logger.info("SandboxRunner[%s]: iteration %d/%d", lang, iteration, max_iter)
 
-            result = await self._run_in_docker(
-                current_fix,
-                repro_test_code=repro_test_code,
-                language=lang,
-                test_command=test_command,
-            )
+            if allow_test_edits:
+                result = await self._run_in_docker(
+                    current_fix,
+                    repro_test_code=repro_test_code,
+                    language=lang,
+                    test_command=test_command,
+                    allow_test_edits=True,
+                )
+            else:
+                result = await self._run_in_docker(
+                    current_fix,
+                    repro_test_code=repro_test_code,
+                    language=lang,
+                    test_command=test_command,
+                )
             result.iterations = iteration
 
             if result.passed:
@@ -170,6 +257,7 @@ class SandboxRunner:
                 return result
 
             last_failure = result.failure_log
+            last_used_docker = result.used_docker
             logger.warning(
                 "SandboxRunner[%s]: iteration %d FAILED. log=%s",
                 lang,
@@ -194,7 +282,7 @@ class SandboxRunner:
             passed=False,
             failure_log=last_failure,
             iterations=actual_iterations,
-            used_docker=True,
+            used_docker=last_used_docker,
             final_fix=current_fix,
             repro_verified=False,
         )
@@ -311,6 +399,7 @@ class SandboxRunner:
         repro_test_code: str | None = None,
         language: str = "python",
         test_command: str | None = None,
+        allow_test_edits: bool = False,
     ) -> SandboxResult:
         """Spin up an isolated container, verify Fail-to-Pass if requested, and run tests."""
         t0 = time.perf_counter()
@@ -319,12 +408,19 @@ class SandboxRunner:
             lang, test_command=test_command, repro_test_code=repro_test_code
         )
         sandbox_dir = self._make_sandbox_dir()
+        _, can_bind = self._resolve_host_bind_path(sandbox_dir)
+        mode_label = "bind" if can_bind else "archive"
         try:
             # Optional Fail-to-Pass pre-patch check
             repro_pre_failed = False
             if repro_test_code:
                 await asyncio.to_thread(
-                    self._prepare_sandbox, sandbox_dir, None, repro_test_code, repro_filename
+                    self._prepare_sandbox,
+                    sandbox_dir,
+                    None,
+                    repro_test_code,
+                    repro_filename,
+                    allow_test_edits=allow_test_edits,
                 )
                 pre_res = await asyncio.to_thread(
                     self._exec_docker_dispatch,
@@ -334,6 +430,11 @@ class SandboxRunner:
                     False,
                 )
                 if pre_res.passed:
+                    repro_fail_to_pass_total.labels(outcome="pre_passed_aborted").inc()
+                    sandbox_runs_total.labels(
+                        language=lang, mode=mode_label, outcome="failed"
+                    ).inc()
+                    sandbox_duration_seconds.labels(language=lang).observe(time.perf_counter() - t0)
                     return SandboxResult(
                         passed=False,
                         failure_log="Fail-to-Pass aborted: reproduction test already passed before patch",
@@ -345,7 +446,12 @@ class SandboxRunner:
                 sandbox_dir = self._make_sandbox_dir()
 
             await asyncio.to_thread(
-                self._prepare_sandbox, sandbox_dir, fix, repro_test_code, repro_filename
+                self._prepare_sandbox,
+                sandbox_dir,
+                fix,
+                repro_test_code,
+                repro_filename,
+                allow_test_edits=allow_test_edits,
             )
             result = await asyncio.to_thread(
                 self._exec_docker_dispatch,
@@ -355,18 +461,42 @@ class SandboxRunner:
                 expect_json,
             )
             result.used_docker = True
-            if repro_test_code and repro_pre_failed and result.passed:
-                result.repro_verified = True
+            if repro_test_code and repro_pre_failed:
+                if result.passed:
+                    result.repro_verified = True
+                    repro_fail_to_pass_total.labels(outcome="verified").inc()
+                else:
+                    repro_fail_to_pass_total.labels(outcome="post_failed").inc()
+            elapsed = time.perf_counter() - t0
+            sandbox_duration_seconds.labels(language=lang).observe(elapsed)
+            sandbox_runs_total.labels(
+                language=lang,
+                mode=mode_label,
+                outcome="passed" if result.passed else "failed",
+            ).inc()
             logger.info(
                 "SandboxRunner[docker/%s]: passed=%s repro=%s duration=%.1fs",
                 lang,
                 result.passed,
-                result.repro_verified,
-                time.perf_counter() - t0,
+                getattr(result, "repro_verified", False),
+                elapsed,
             )
             return result
+        except TamperBlockedError as exc:
+            logger.warning("SandboxRunner[tamper_guard]: BLOCKED %s", exc)
+            patch_guard_blocks_total.labels(reason="test_file_tamper").inc()
+            sandbox_runs_total.labels(
+                language=lang, mode=mode_label, outcome="tamper_blocked"
+            ).inc()
+            return SandboxResult(
+                passed=False,
+                failure_log=str(exc),
+                used_docker=False,
+                repro_verified=False,
+            )
         except Exception as exc:
             logger.error("SandboxRunner[docker]: error (fail-closed): %s", exc, exc_info=True)
+            sandbox_runs_total.labels(language=lang, mode=mode_label, outcome="error").inc()
             return SandboxResult(
                 passed=False,
                 failure_log=f"sandbox_execution_error: {exc}",
@@ -446,6 +576,9 @@ class SandboxRunner:
             "environment": {
                 "PYTHONPATH": CONTAINER_WORKDIR,
                 "PYTHONDONTWRITEBYTECODE": "1",
+                "CI": "true",
+                "GOCACHE": "/tmp/.cache/go-build",
+                "npm_config_cache": "/tmp/.npm",
             },
             "network_mode": "none",
             "mem_limit": "512m",
@@ -568,27 +701,21 @@ class SandboxRunner:
         fix: Fix | None,
         repro_test_code: str | None = None,
         repro_filename: str = "_dara_repro_test.py",
+        *,
+        allow_test_edits: bool = False,
     ) -> None:
-        """Copy repo into sandbox_dir with strict path containment and apply patches."""
+        """Copy repo into sandbox_dir, enforce immutable test lock, and apply patches."""
         sb = Path(sandbox_dir).resolve()
-        skip = {
-            ".git",
-            "__pycache__",
-            ".venv",
-            "node_modules",
-            ".mypy_cache",
-            "admin_ui",
-            "artisan-admin",
-            ".dara_sandbox",
-        }
         for item in self.repo_path.iterdir():
-            if item.name in skip:
+            if item.name in _SKIP_SANDBOX_DIRS:
                 continue
             dest = sb / item.name
             if item.is_dir():
-                shutil.copytree(item, dest, ignore=shutil.ignore_patterns(*skip))
+                shutil.copytree(item, dest, ignore=shutil.ignore_patterns(*_SKIP_SANDBOX_DIRS))
             else:
                 shutil.copy2(item, dest)
+
+        pre_hashes = _snapshot_test_hashes(sb, exclude_rel_paths={repro_filename})
 
         if repro_test_code:
             safe_repro = safe_join(sb, repro_filename)
@@ -596,6 +723,23 @@ class SandboxRunner:
 
         if fix is None:
             return
+
+        lock_tests = (
+            getattr(get_settings(), "enable_immutable_test_lock", True) and not allow_test_edits
+        )
+
+        if lock_tests:
+            for patch in fix.patches:
+                rel_fp = (patch.file_path or "").replace("\\", "/").lstrip("/")
+                if rel_fp != repro_filename and _is_test_file(rel_fp):
+                    raise TamperBlockedError(
+                        f"test_file_tamper: patch modified locked test file {rel_fp}"
+                    )
+                for diff_path in _extract_diff_touched_paths(patch.unified_diff):
+                    if diff_path != repro_filename and _is_test_file(diff_path):
+                        raise TamperBlockedError(
+                            f"test_file_tamper: patch modified locked test file {diff_path}"
+                        )
 
         for patch in fix.patches:
             if not patch.unified_diff or not patch.unified_diff.strip():
@@ -608,6 +752,16 @@ class SandboxRunner:
             applied = self._apply_diff_in_dir(sb, target, patch.unified_diff)
             if not applied:
                 raise RuntimeError(f"Failed to cleanly apply patch to {patch.file_path}")
+
+        if lock_tests:
+            post_hashes = _snapshot_test_hashes(sb, exclude_rel_paths={repro_filename})
+            if pre_hashes != post_hashes:
+                all_keys = sorted(set(pre_hashes) | set(post_hashes))
+                tampered = [k for k in all_keys if pre_hashes.get(k) != post_hashes.get(k)]
+                first = tampered[0] if tampered else "unknown"
+                raise TamperBlockedError(
+                    f"test_file_tamper: patch modified locked test file {first}"
+                )
 
     @staticmethod
     def _apply_diff_in_dir(sb_root: Path, target: Path, unified_diff: str) -> bool:

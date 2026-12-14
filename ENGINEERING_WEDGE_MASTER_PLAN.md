@@ -175,10 +175,10 @@ flowchart LR
 - Check `config/settings.py` `enable_immutable_test_lock: bool = True` default so operators can inspect/toggle cleanly in ablations without breaking safety defaults.
 
 #### Acceptance & Exit Criteria
-- [ ] `poetry run ruff check .`, `ruff format --check .`, and full `pytest` pass (`>= 60%` coverage).
-- [ ] Rebuilt `dara-api:latest` + `dara_celery_worker` runs live Python, Node/TS, and Go Fail-to-Pass sibling containers cleanly (`repro_verified=True`).
-- [ ] `/api/v1/metrics` and Prometheus expose all 6 new metric families cleanly; Grafana `dara-overview` queries succeed with HTTP `200`.
-- [ ] Scorecard saved to `artifacts/measurements/ew1_scorecard.json`; local commit created on `feat/production-readiness-p0-p2`.
+- [x] `poetry run ruff check .`, `ruff format --check .`, and full `pytest` pass (`>= 60%` coverage -> **`463 passed, 0 failed`, `60.13%` coverage**, `10/10` tamper cases & `13/13` `SPEC001`/`SPEC002` adversarial cases blocked).
+- [ ] Rebuilt `dara-api:latest` + `dara_celery_worker` runs live Python, Node/TS, and Go Fail-to-Pass sibling containers cleanly (`repro_verified=True`). *(Pending Docker Desktop daemon start on host: `com.docker.service` stopped).*
+- [ ] `/api/v1/metrics` and Prometheus expose all 6 new metric families cleanly; Grafana `dara-overview` queries succeed with HTTP `200`. *(Unit telemetry + JSON panel validation `[VERIFIED]`; live container scrape pending Docker Desktop).*
+- [x] Scorecard saved to `artifacts/measurements/ew1_scorecard.json`; local commit created on `feat/production-readiness-p0-p2`.
 
 #### Minimum Acceptable Risk & Rollback
 - *Accepted Risk:* Narrow false positives on intentional silent fallbacks (mitigated by allowing typed exceptions like `except ValueError:` or logged recovery).

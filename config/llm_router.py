@@ -245,6 +245,7 @@ class LLMRouter:
                 llm_cost_usd_total,
                 llm_token_batch_size,
                 llm_tokens_total,
+                pipeline_cost_usd_total,
             )
 
             # Best-effort token count
@@ -270,6 +271,7 @@ class LLMRouter:
             cost = estimate_llm_cost_usd(provider, prompt_tokens, completion_tokens)
             if cost > 0:
                 llm_cost_usd_total.labels(provider=provider).inc(cost)
+                pipeline_cost_usd_total.labels(provider=provider).inc(cost)
 
             logger.debug(
                 "LLM cost: provider=%s prompt_tokens=%d completion_tokens=%d usd=%.6f",
