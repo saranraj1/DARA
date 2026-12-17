@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "DARA — Distributed Architecture Root-cause Agent"
 authors = ["Saranraj <saran17102005@gmail.com>"]
 readme = "README.md"
+packages = [{ include = "cli.py" }]
 
 [tool.poetry.dependencies]
 python = "^3.11"
@@ -90,6 +91,9 @@ anyio = ">=4.3.0"
 scipy = ">=1.13.0"                    # Fisher exact test for A/B evaluation
 [tool.poetry.extras]
 gpu = ["torch"]   # Install with: poetry install --extras gpu
+
+[tool.poetry.scripts]
+dara = "cli:main"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0.0"

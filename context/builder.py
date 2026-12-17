@@ -44,12 +44,22 @@ class ContextBundle:
 
 
 class ContextBuilder:
-    def __init__(self, retriever: ContextRetriever, repo_path: str) -> None:
+    def __init__(
+        self,
+        retriever: ContextRetriever | None,
+        repo_path: str,
+        enable_semantic_retrieval: bool | None = None,
+    ) -> None:
         self._retriever = retriever
         self._repo_path = Path(repo_path).resolve()
         self._chunker = ASTChunker()
         self._git = GitAnalyzer(repo_path)
         self._settings = get_settings()
+        self._semantic_enabled = (
+            self._settings.enable_semantic_retrieval
+            if enable_semantic_retrieval is None
+            else bool(enable_semantic_retrieval)
+        )
 
     async def build(self, error: dict) -> ContextBundle:
         from patch.workspace_manager import safe_join
@@ -82,15 +92,20 @@ class ContextBuilder:
                     b.erroring_code = ec_chunk.content
                     used += count_tokens(ec_chunk.content)
         query = f"{ec}: {msg}"
+        semantic_ready = (
+            self._semantic_enabled
+            and self._retriever is not None
+            and getattr(self._retriever, "_qdrant", None) is not None
+        )
         code_budget = min(budget - used, 3000)
-        if self._settings.enable_semantic_retrieval and code_budget > 200:
+        if semantic_ready and code_budget > 200:
             related = await self._retriever.retrieve_relevant_code(
                 query=query, error_file=fp, service=svc, token_budget=code_budget, limit=8
             )
             b.related_functions = related
             used += sum(count_tokens(c.get("content", "")) for c in related)
         bug_budget = min(budget - used, 1500)
-        if self._settings.enable_semantic_retrieval and bug_budget > 200:
+        if semantic_ready and bug_budget > 200:
             b.similar_past_bugs = await self._retriever.retrieve_similar_errors(
                 error_summary=query, error_class=ec, limit=5
             )

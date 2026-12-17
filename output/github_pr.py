@@ -51,6 +51,55 @@ def _compute_diff_sha256(patches: list[dict]) -> str:
     return h.hexdigest()
 
 
+def build_verification_dossier(
+    *,
+    patches: list[dict],
+    verification_summary: dict | None,
+    base_sha: str = "",
+    draft: bool = True,
+    attached_repro_path: str | None = None,
+) -> str:
+    """Render Proof-Carrying Verification Dossier markdown shared by PRs and Lite CLI."""
+    if not verification_summary:
+        return ""
+    summary_sha = verification_summary.get("commit_sha") or base_sha
+    diff_sha = _compute_diff_sha256(patches[:5])
+    sandbox_img = verification_summary.get("sandbox_image", "dara-sandbox:latest")
+    test_lock = verification_summary.get("test_lock", "verified")
+    repro_flag = bool(verification_summary.get("repro_verified", False))
+    tests_passed = verification_summary.get("tests_passed", 0)
+    test_count = verification_summary.get("test_count", 0)
+    blast_risk = verification_summary.get("blast_risk", "unknown")
+    llm_provider = verification_summary.get("llm_provider", "unknown")
+    duration_s = verification_summary.get("duration_s")
+    cost_usd = verification_summary.get("cost_usd")
+    repair_mode_label = "draft_only" if draft else "auto_merge"
+
+    dossier_lines = [
+        "",
+        "### Verification Dossier",
+        f"- **Repair Mode:** `{repair_mode_label}`",
+        f"- **Base Commit SHA:** `{summary_sha}`",
+        f"- **Patch Diff SHA-256:** `{diff_sha[:16]}`",
+        f"- **Sandbox Image:** `{sandbox_img}` (Docker: `{verification_summary.get('used_docker', False)}`)",
+        f"- **Immutable Test Lock:** `{test_lock}`",
+        (
+            f"- **Fail-to-Pass Verified:** `{repro_flag}`"
+            + (" (pre-patch repro failed -> post-patch suite passed)" if repro_flag else "")
+        ),
+        f"- **Tests Passed:** `{tests_passed}/{test_count}`",
+        f"- **Blast Radius Risk:** `{blast_risk}`",
+        f"- **LLM Provider:** `{llm_provider}`",
+    ]
+    if duration_s is not None:
+        dossier_lines.append(f"- **Pipeline Duration:** `{float(duration_s):.2f}s`")
+    if cost_usd is not None:
+        dossier_lines.append(f"- **Attributed Cost:** `${float(cost_usd):.6f}`")
+    if attached_repro_path:
+        dossier_lines.append(f"- **Attached Regression Test:** `{attached_repro_path}`")
+    return "\n".join(dossier_lines) + "\n"
+
+
 class GitHubPRCreator:
     """
     Creates GitHub Pull Requests using Git Data API (atomic multi-file tree/commit)
@@ -299,48 +348,13 @@ class GitHubPRCreator:
                 logger.error("GitHubPR: branch ref update failed: %s", upd_ref_resp.text[:200])
                 return None
 
-            dossier = ""
-            if verification_summary:
-                summary_sha = verification_summary.get("commit_sha") or base_sha
-                diff_sha = _compute_diff_sha256(patches[:5])
-                sandbox_img = verification_summary.get("sandbox_image", "dara-sandbox:latest")
-                test_lock = verification_summary.get("test_lock", "verified")
-                repro_flag = bool(verification_summary.get("repro_verified", False))
-                tests_passed = verification_summary.get("tests_passed", 0)
-                test_count = verification_summary.get("test_count", 0)
-                blast_risk = verification_summary.get("blast_risk", "unknown")
-                llm_provider = verification_summary.get("llm_provider", "unknown")
-                duration_s = verification_summary.get("duration_s")
-                cost_usd = verification_summary.get("cost_usd")
-                repair_mode_label = "draft_only" if draft else "auto_merge"
-
-                dossier_lines = [
-                    "",
-                    "### Verification Dossier",
-                    f"- **Repair Mode:** `{repair_mode_label}`",
-                    f"- **Base Commit SHA:** `{summary_sha}`",
-                    f"- **Patch Diff SHA-256:** `{diff_sha[:16]}`",
-                    f"- **Sandbox Image:** `{sandbox_img}` (Docker: `{verification_summary.get('used_docker', False)}`)",
-                    f"- **Immutable Test Lock:** `{test_lock}`",
-                    (
-                        f"- **Fail-to-Pass Verified:** `{repro_flag}`"
-                        + (
-                            " (pre-patch repro failed -> post-patch suite passed)"
-                            if repro_flag
-                            else ""
-                        )
-                    ),
-                    f"- **Tests Passed:** `{tests_passed}/{test_count}`",
-                    f"- **Blast Radius Risk:** `{blast_risk}`",
-                    f"- **LLM Provider:** `{llm_provider}`",
-                ]
-                if duration_s is not None:
-                    dossier_lines.append(f"- **Pipeline Duration:** `{float(duration_s):.2f}s`")
-                if cost_usd is not None:
-                    dossier_lines.append(f"- **Attributed Cost:** `${float(cost_usd):.6f}`")
-                if attached_repro_path:
-                    dossier_lines.append(f"- **Attached Regression Test:** `{attached_repro_path}`")
-                dossier = "\n".join(dossier_lines) + "\n"
+            dossier = build_verification_dossier(
+                patches=patches,
+                verification_summary=verification_summary,
+                base_sha=base_sha,
+                draft=draft,
+                attached_repro_path=attached_repro_path,
+            )
 
             pr_body = (
                 f"## DARA Automated Fix\n\n"

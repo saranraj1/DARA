@@ -194,7 +194,9 @@ class BlastRadiusAnalyzer:
             return []
 
     async def _get_downstream_functions(self, fix: Fix, service_name: str) -> list[dict]:
-        if not self._neo4j or not service_name:
+        if not self._neo4j:
+            return self._scan_local_callers(fix)
+        if not service_name:
             return []
         callers: list[dict] = []
         seen: set[str] = set()
@@ -208,6 +210,55 @@ class BlastRadiusAnalyzer:
                 callers.extend(results)
             except Exception as exc:
                 logger.debug("BlastRadius: get_callers(%s) failed: %s", fn_name, exc)
+        return callers[:20]
+
+    def _scan_local_callers(self, fix: Fix) -> list[dict]:
+        """Lightweight offline intra-repo caller scan when Neo4j is absent."""
+        import os
+
+        root = Path(self._repo_path)
+        if not root.exists():
+            return []
+        skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
+        exts = {".py", ".js", ".jsx", ".ts", ".tsx", ".go"}
+        callers: list[dict] = []
+        modified_rel = {p.file_path.replace("\\", "/") for p in fix.patches}
+        fn_names: list[str] = []
+        for patch in fix.patches[:3]:
+            fn = _infer_function_name(patch.unified_diff)
+            if fn and fn not in fn_names:
+                fn_names.append(fn)
+        if not fn_names:
+            return []
+
+        call_patterns = {fn: re.compile(rf"\b{re.escape(fn)}\s*\(") for fn in fn_names}
+        scanned = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+            for fname in sorted(filenames):
+                if scanned >= 150 or len(callers) >= 20:
+                    return callers
+                fpath = Path(dirpath) / fname
+                if fpath.suffix.lower() not in exts:
+                    continue
+                rel = fpath.relative_to(root).as_posix()
+                if rel in modified_rel:
+                    continue
+                scanned += 1
+                try:
+                    text = fpath.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for fn, pat in call_patterns.items():
+                    if pat.search(text):
+                        callers.append(
+                            {
+                                "caller_name": fn,
+                                "file_path": rel,
+                                "service": "local",
+                                "hop_count": 1,
+                            }
+                        )
         return callers[:20]
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -362,6 +413,7 @@ def _infer_function_name(unified_diff: str) -> str | None:
     """
     patterns = [
         re.compile(r"^[+-]\s*(?:async\s+)?def\s+(\w+)\s*\(", re.MULTILINE),  # Python
+        re.compile(r"^@@[^@\n]+@@\s*(?:async\s+)?def\s+(\w+)\s*\(", re.MULTILINE),  # Hunk header
         re.compile(r"^[+-]\s*func\s+(?:\(\w+\s+\*?\w+\)\s+)?(\w+)\s*\(", re.MULTILINE),  # Go
         re.compile(
             r"^[+-]\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(", re.MULTILINE

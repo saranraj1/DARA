@@ -269,10 +269,10 @@ flowchart LR
 - **DO NOT** pull in bloated CLI dependencies (`click`/`rich`/`typer` not needed where `argparse` + JSON/Markdown output suffices).
 
 #### Acceptance & Exit Criteria
-- [ ] `poetry run dara doctor` passes cleanly.
-- [ ] `poetry run dara verify` reproduces a real local bug, runs `dara-sandbox:latest` Fail-to-Pass, emits `verification_dossier.md` + `patch.diff` + `scorecard.json` in `< 90s` with Postgres/Redis/Qdrant/Neo4j stopped.
-- [ ] `pytest tests/test_cli_lite.py` passes + full `ruff` / `pytest` suite passes cleanly.
-- [ ] Scorecard saved to `artifacts/measurements/ew3_scorecard.json`; local commit created on `feat/production-readiness-p0-p2`.
+- [x] `poetry run dara doctor` passes cleanly (`5/5` checks: Docker Engine, git, Groq HTTP 200, host resources, `dara-sandbox:latest`).
+- [x] `poetry run dara verify` reproduces a real local bug, runs `dara-sandbox:latest` Fail-to-Pass (`11/11` passed), emits `verification_dossier.md` + `patch.diff` + `scorecard.json` in **`47.97s` (`63.48s` wall < `90s`)** at **`228.82 MiB` peak RSS (`< 450 MiB`)** with Postgres/Redis/Qdrant/Neo4j/MinIO stopped (`artifacts/measurements/ew3_live_verify.json`).
+- [x] `pytest tests/test_cli_lite.py` (`15/15`) + full `ruff` (`156` files formatted, `0` errors) / `pytest` (**`488 passed, 0 failed`, `64.43%` coverage**) pass cleanly.
+- [x] Scorecard saved to `artifacts/measurements/ew3_scorecard.json` (+ `ew3_live_verify.json`); local commit created on `feat/production-readiness-p0-p2`.
 
 #### Minimum Acceptable Risk & Rollback
 - *Accepted Risk:* Lower first-pass accuracy on multi-service bugs in Lite mode vs Full mode (because Qdrant historical memory and Neo4j cross-service topology are absent — measurable baseline for Research Phase ablations!).

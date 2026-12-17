@@ -28,7 +28,7 @@ def count_tokens(text: str) -> int:
 
 
 class ContextRetriever:
-    def __init__(self, qdrant: QdrantStore, llm_router=None):
+    def __init__(self, qdrant: QdrantStore | None, llm_router=None):
         self._qdrant = qdrant
         self._llm = llm_router
         self._settings = get_settings()
@@ -42,6 +42,8 @@ class ContextRetriever:
         limit: int = 10,
     ) -> list[dict]:
         """Retrieve + re-rank code chunks within token budget."""
+        if self._qdrant is None:
+            return []
         vector = await self._embed(query)
         try:
             raw = await self._qdrant.search_similar_code(
@@ -68,6 +70,8 @@ class ContextRetriever:
         self, error_summary: str, error_class: str | None = None, limit: int = 5
     ) -> list[dict]:
         """Retrieve historically resolved errors for fix template matching."""
+        if self._qdrant is None:
+            return []
         vector = await self._embed(error_summary)
         try:
             return await self._qdrant.search_similar_errors(
@@ -79,7 +83,7 @@ class ContextRetriever:
 
     async def index_code_chunks(self, chunks: list, service: str) -> int:
         """Embed and store CodeChunk objects in Qdrant. Returns count indexed."""
-        if not chunks or not self._llm:
+        if not chunks or not self._llm or self._qdrant is None:
             return 0
         texts = [c.content for c in chunks]
         try:
@@ -116,6 +120,8 @@ class ContextRetriever:
         return indexed
 
     async def index_error_embedding(self, error: dict, fix_id: str | None = None) -> None:
+        if self._qdrant is None:
+            return
         summary = f"{error.get('error_class', '')} {error.get('message', '')[:200]}"
         vec = await self._embed(summary)
         try:

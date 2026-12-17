@@ -1,0 +1,83 @@
+{
+  "dbs_stopped": [
+    "dara_api",
+    "dara_celery_worker",
+    "dara_celery_beat",
+    "dara_postgres",
+    "dara_redis",
+    "dara_qdrant",
+    "dara_neo4j",
+    "dara_minio"
+  ],
+  "doctor": {
+    "ok": true,
+    "checks": [
+      {
+        "name": "docker_daemon",
+        "ok": true,
+        "required": true,
+        "detail": "Docker Engine v29.10.1 reachable",
+        "remediation": ""
+      },
+      {
+        "name": "git_cli",
+        "ok": true,
+        "required": true,
+        "detail": "git version 2.49.0.windows.1",
+        "remediation": ""
+      },
+      {
+        "name": "llm:groq",
+        "ok": true,
+        "required": true,
+        "detail": "Groq API HTTP 200",
+        "remediation": ""
+      },
+      {
+        "name": "host_resources",
+        "ok": true,
+        "required": true,
+        "detail": "9.78 GiB disk free, 7.34 GiB RAM",
+        "remediation": ""
+      },
+      {
+        "name": "image:dara-sandbox:latest",
+        "ok": true,
+        "required": true,
+        "detail": "Image ready (sha256:33faa4d1f332)",
+        "remediation": ""
+      }
+    ]
+  },
+  "verify_wall_s": 63.48,
+  "verify_scorecard": {
+    "mode": "lite",
+    "exit_code": 0,
+    "status": "fixed",
+    "stage_reached": "fixed",
+    "error_id": "cf81893a-232d-4809-9204-53b0ac1bf142",
+    "error_class": "null_reference",
+    "language": "python",
+    "passed": true,
+    "sandbox_used_docker": true,
+    "repro_verified": true,
+    "sandbox_iterations": 1,
+    "tests_passed": 11,
+    "test_count": 11,
+    "quality_score": 0.93,
+    "recommendation": "approve",
+    "blast_risk": "low",
+    "escalation_trigger": null,
+    "files_changed": [
+      "src/profile_format.py"
+    ],
+    "diff_sha256": "da5f3a248dca5b822416c8210496a4c70650d5dd09b5da6d969c4c908e4e6419",
+    "duration_s": 47.97,
+    "cost_usd": 0.000166,
+    "peak_rss_mib": 228.82,
+    "pr_url": null,
+    "blocking_issues": []
+  },
+  "dossier_excerpt": "# DARA Lite Verification Dossier\n\n**Error ID:** `cf81893a-232d-4809-9204-53b0ac1bf142`  \n**Error Class:** `null_reference`  \n**Status:** `fixed` (exit `0`)  \n\n**Summary:** [null_reference] Fixed 1 file(s): The function assumes that the 'username' field is always a non\u2011null string, despite the type hint allowing None and the docstring stating it should handle missing values. No guard is present for a Non\n\n### Verification Dossier\n- **Repair Mode:** `draft_only`\n- **Base Commit SHA:** `81511bf3d5039dd193124e363625ea23e16a77c9`\n- **Patch Diff SHA-256:** `da5f3a248dca5b82`\n- **Sandbox Image:** `dara-sandbox:latest` (Docker: `True`)\n- **Immutable Test Lock:** `verified`\n- **Fail-to-Pass Verified:** `True` (pre-patch repro failed -> post-patch suite passed)\n- **Tests Passed:** `11/11`\n- **Blast Radius Risk:** `low`\n- **LLM Provider:** `groq`\n- **Pipeline Duration:** `47.97s`\n- **Attributed Cost:** `$0.000166`\n\n",
+  "patch_diff": "--- a/src/profile_format.py\n+++ b/src/profile_format.py\n@@ -1,8 +1,29 @@\n-\"\"\"Display handle formatting helper.\"\"\"\n-\n+from __future__ import annotations\n \n def format_display_handle(user: dict[str, str | None] | None) -> str:\n-    \"\"\"Return @username or @anonymous when user or username is missing.\"\"\"\n-    raw = user.get(\"username\")\n-    cleaned = raw.strip() or \"anonymous\"\n+    \"\"\"\n+    Return a display handle for a user.\n+\n+    The function returns ``@username`` when a valid ``username`` is present.\n+    If ``user`` is ``None`` or the ``username`` field is missing/empty, it\n+    returns ``@anonymous``.\n+\n+    This implementation guards against ``None`` values and ensures that\n+    ``strip`` is never called on a ``None`` object.\n+    \"\"\"\n+    # Guard against a completely missing user dictionary.\n+    if user is None:\n+        return \"@anonymous\"\n+\n+    # Retrieve the raw username; it may be ``None`` or an empty string.\n+    raw_username = user.get(\"username\")\n+\n+    # If the username is missing or evaluates to an empty string after stripping,\n+    # fall back to the default \"anonymous\".\n+    if raw_username is None:\n+        cleaned = \"anonymous\"\n+    else:\n+        cleaned = raw_username.strip() or \"anonymous\"\n+\n+    # Ensure the handle does not contain a leading '@' twice.\n     return \"@\" + cleaned.lstrip(\"@\")\n"
+}

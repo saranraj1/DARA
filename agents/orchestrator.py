@@ -38,6 +38,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from agents.debugger import DebuggerAgent
 from agents.fixer import FixerAgent
@@ -62,6 +63,7 @@ from validation.security_auditor import SecurityAuditResult
 logger = logging.getLogger(__name__)
 
 MAX_SECURITY_RETRIES = 2  # max FixerAgent reruns on security rejection
+_UNSET = object()
 
 
 @dataclass
@@ -85,30 +87,53 @@ class PipelineResult:
     blast_downstream_count: int = 0
     escalation_trigger: str | None = None
     stages_completed: list[str] = field(default_factory=list)
+    verification_summary: dict[str, Any] | None = None
 
 
 class Orchestrator:
     def __init__(
         self,
         postgres: PostgresClient,
-        redis: RedisClient,
+        redis: RedisClient | None,
         llm_router,
         repo_path: str = ".",
+        *,
+        qdrant: Any = _UNSET,
+        neo4j: Any = _UNSET,
+        slack: Any = _UNSET,
+        github: Any = _UNSET,
+        memory: Any = _UNSET,
+        enable_semantic_retrieval: bool | None = None,
+        enable_pattern_memory: bool | None = None,
     ) -> None:
         self._pg = postgres
         self._redis = redis
         self._llm = llm_router
         self._settings = get_settings()
-        retriever = ContextRetriever(qdrant=get_qdrant(), llm_router=llm_router)
-        self._builder = ContextBuilder(retriever=retriever, repo_path=repo_path)
+        self._enable_pattern_memory = (
+            self._settings.enable_pattern_memory
+            if enable_pattern_memory is None
+            else bool(enable_pattern_memory)
+        )
+        qdrant_client = get_qdrant() if qdrant is _UNSET else qdrant
+        neo4j_client = get_neo4j() if neo4j is _UNSET else neo4j
+        retriever = ContextRetriever(qdrant=qdrant_client, llm_router=llm_router)
+        try:
+            self._builder = ContextBuilder(
+                retriever=retriever,
+                repo_path=repo_path,
+                enable_semantic_retrieval=enable_semantic_retrieval,
+            )
+        except TypeError:
+            self._builder = ContextBuilder(retriever=retriever, repo_path=repo_path)
         self._debugger = DebuggerAgent(llm_router=llm_router)
-        self._fixer = FixerAgent(llm_router=llm_router)
+        self._fixer = FixerAgent(llm_router=llm_router, repo_path=repo_path)
         self._reviewer = ReviewerAgent(llm_router=llm_router)
-        self._memory = PatternMemory()
+        self._memory = PatternMemory() if memory is _UNSET else memory
         self._validator = ValidationEngine(repo_path=repo_path)
-        self._blast = BlastRadiusAnalyzer(neo4j=get_neo4j(), repo_path=repo_path)
-        self._slack = SlackNotifier()
-        self._github = GitHubPRCreator()
+        self._blast = BlastRadiusAnalyzer(neo4j=neo4j_client, repo_path=repo_path)
+        self._slack = SlackNotifier() if slack is _UNSET else slack
+        self._github = GitHubPRCreator() if github is _UNSET else github
         self._workspace_mgr = RepoWorkspaceManager(
             fallback_local_repo=repo_path if repo_path else "."
         )
@@ -229,7 +254,8 @@ class Orchestrator:
         repair_mode = (policy or {}).get("repair_mode", "draft_only")
 
         # ── Stage 2: Pattern library fast path ────────────────────────────
-        if self._settings.enable_pattern_memory:
+        enable_mem = getattr(self, "_enable_pattern_memory", self._settings.enable_pattern_memory)
+        if enable_mem and getattr(self, "_memory", None) is not None:
             template = await self._memory.find_template(error)
             if template and template.get("success_rate", 0) >= 0.85:
                 logger.info("Orchestrator: template hit for %s", error_id)
@@ -274,7 +300,11 @@ class Orchestrator:
             and (has_mirror or policy is not None)
             and is_default_repo
         ):
-            maybe_tok = self._github._get_token() if hasattr(self._github, "_get_token") else None
+            maybe_tok = (
+                self._github._get_token()
+                if hasattr(getattr(self, "_github", None), "_get_token")
+                else None
+            )
             raw_tok = await maybe_tok if inspect.isawaitable(maybe_tok) else maybe_tok
             token = raw_tok.strip() if isinstance(raw_tok, str) and raw_tok.strip() else None
             # Only attempt remote bare clone when a mirror already exists or a token is present
@@ -342,7 +372,7 @@ class Orchestrator:
             if hasattr(sandbox, "_runner") and hasattr(sandbox._runner, "_repo_path"):
                 sandbox._runner._repo_path = repo_path
         if hasattr(self._blast, "_repo_path"):
-            self._blast._repo_path = repo_path
+            self._blast._repo_path = Path(repo_path)
 
     async def _run_post_template_stages(
         self,
@@ -381,12 +411,13 @@ class Orchestrator:
                 result.escalation_trigger = "strategy_escalation"
             result.stages_completed.append("escalated")
             await self._pg.update_error_status(error_id, "escalated")
-            await self._slack.notify_escalation(
-                error_id=error_id,
-                error_class=error["error_class"],
-                service=error.get("service"),
-                reason=root_cause.root_cause[:300],
-            )
+            if getattr(self, "_slack", None) is not None:
+                await self._slack.notify_escalation(
+                    error_id=error_id,
+                    error_class=error["error_class"],
+                    service=error.get("service"),
+                    reason=root_cause.root_cause[:300],
+                )
             result.status = "escalated"
             result.stage_reached = "escalated"
             return result
@@ -412,16 +443,17 @@ class Orchestrator:
             logger.warning(
                 "Orchestrator: CRITICAL blast radius for error=%s — escalating", error_id
             )
-            await self._slack.notify_escalation(
-                error_id=error_id,
-                error_class=error["error_class"],
-                service=error.get("service"),
-                reason=(
-                    f"Critical blast radius: {blast_report.warning_message}. "
-                    f"Downstream: {blast_report.downstream_count} services, "
-                    f"API contracts: {blast_report.shared_api_contracts[:3]}"
-                ),
-            )
+            if getattr(self, "_slack", None) is not None:
+                await self._slack.notify_escalation(
+                    error_id=error_id,
+                    error_class=error["error_class"],
+                    service=error.get("service"),
+                    reason=(
+                        f"Critical blast radius: {blast_report.warning_message}. "
+                        f"Downstream: {blast_report.downstream_count} services, "
+                        f"API contracts: {blast_report.shared_api_contracts[:3]}"
+                    ),
+                )
             # Still generate a fix and review — but force approve_with_comments
             # so it goes to human review rather than auto-approve
 
@@ -496,13 +528,14 @@ class Orchestrator:
                     security_retries,
                     error_id,
                 )
-                await self._slack.notify_escalation(
-                    error_id=error_id,
-                    error_class=error["error_class"],
-                    service=error.get("service"),
-                    reason=f"Security audit blocked fix after {security_retries} retries: "
-                    f"{review.rejection_reason}",
-                )
+                if getattr(self, "_slack", None) is not None:
+                    await self._slack.notify_escalation(
+                        error_id=error_id,
+                        error_class=error["error_class"],
+                        service=error.get("service"),
+                        reason=f"Security audit blocked fix after {security_retries} retries: "
+                        f"{review.rejection_reason}",
+                    )
                 result.status = "security_blocked"
                 result.stage_reached = "security_blocked"
                 result.escalation_trigger = "security_blocked"
@@ -634,45 +667,52 @@ class Orchestrator:
             "cost_usd": cost_usd,
         }
 
+        result.verification_summary = verification_summary
+
         if auto_approve:
             await self._pg.update_fix_outcome(
                 fix_id,
                 "auto_merged",
                 "Auto-merged: policy enabled, confidence/repro/sandbox/security gates passed",
             )
-            await self._memory.record_success(error, fix, root_cause, "accepted")
+            if (
+                getattr(self, "_enable_pattern_memory", self._settings.enable_pattern_memory)
+                and getattr(self, "_memory", None) is not None
+            ):
+                await self._memory.record_success(error, fix, root_cause, "accepted")
             await self._pg.update_error_status(error_id, "fixed")
             result.status = "fixed"
             result.stage_reached = "fixed"
             result.stages_completed.append("auto_merged")
             logger.info("Orchestrator: AUTO-APPROVED fix=%s for error=%s", fix_id, error_id)
 
-            try:
-                pr_info = await self._github.create_pr(
-                    repo_full_name=repo_full_name,
-                    fix_id=fix_id,
-                    error_class=error["error_class"],
-                    patches=[
-                        {"file_path": p.file_path, "unified_diff": p.unified_diff}
-                        for p in fix.patches
-                    ],
-                    fix_explanation=f"[AUTO-APPROVED] {fix.fix_explanation}",
-                    draft=False,
-                    verification_summary=verification_summary,
-                    repro_test_code=repro_test_code,
-                    attach_repro_test=attach_repro,
-                )
-                pr_created = True
-                if pr_info:
-                    result.pr_url = pr_info.get("pr_url")
-                    await self._pg.update_fix_outcome(
-                        fix_id,
-                        "auto_merged",
-                        pr_url=pr_info.get("pr_url"),
-                        pr_number=pr_info.get("pr_number"),
+            if getattr(self, "_github", None) is not None:
+                try:
+                    pr_info = await self._github.create_pr(
+                        repo_full_name=repo_full_name,
+                        fix_id=fix_id,
+                        error_class=error["error_class"],
+                        patches=[
+                            {"file_path": p.file_path, "unified_diff": p.unified_diff}
+                            for p in fix.patches
+                        ],
+                        fix_explanation=f"[AUTO-APPROVED] {fix.fix_explanation}",
+                        draft=False,
+                        verification_summary=verification_summary,
+                        repro_test_code=repro_test_code,
+                        attach_repro_test=attach_repro,
                     )
-            except Exception as pr_err:
-                logger.warning("Auto-approve PR creation failed (non-blocking): %s", pr_err)
+                    pr_created = True
+                    if pr_info:
+                        result.pr_url = pr_info.get("pr_url")
+                        await self._pg.update_fix_outcome(
+                            fix_id,
+                            "auto_merged",
+                            pr_url=pr_info.get("pr_url"),
+                            pr_number=pr_info.get("pr_number"),
+                        )
+                except Exception as pr_err:
+                    logger.warning("Auto-approve PR creation failed (non-blocking): %s", pr_err)
         elif review.overall_recommendation == "reject" or not validation.passed:
             await self._pg.update_fix_outcome(
                 fix_id,
@@ -690,22 +730,25 @@ class Orchestrator:
             result.stages_completed.append("awaiting_hitl")
 
         # ── Stage 11: Slack notification ───────────────────────────────────
-        slack_sent = await self._slack.notify_fix_ready(
-            error_id=error_id,
-            fix_id=fix_id,
-            error_class=error["error_class"],
-            message=error["message"],
-            service=error.get("service"),
-            confidence=fix.confidence_retained,
-            recommendation=review.overall_recommendation,
-            quality_score=review.quality_score,
-            files_changed=[p.file_path for p in fix.patches],
-        )
+        slack_sent = False
+        if getattr(self, "_slack", None) is not None:
+            slack_sent = await self._slack.notify_fix_ready(
+                error_id=error_id,
+                fix_id=fix_id,
+                error_class=error["error_class"],
+                message=error["message"],
+                service=error.get("service"),
+                confidence=fix.confidence_retained,
+                recommendation=review.overall_recommendation,
+                quality_score=review.quality_score,
+                files_changed=[p.file_path for p in fix.patches],
+            )
         result.slack_sent = slack_sent
 
         # ── Stage 12: GitHub Draft/Review PR (only if not already created in Stage 10) ─
         should_create_pr = (
-            not pr_created
+            getattr(self, "_github", None) is not None
+            and not pr_created
             and bool(validation.passed)
             and (
                 (review.overall_recommendation in ("approve", "approve_with_comments"))
@@ -841,6 +884,8 @@ class Orchestrator:
         return f"{github_org}/{safe_name}"
 
     async def _set_state(self, error_id: str, state: str) -> None:
+        if getattr(self, "_redis", None) is None:
+            return
         try:
             await self._redis.set_pipeline_state(error_id, "status", state)
             await self._redis.publish(

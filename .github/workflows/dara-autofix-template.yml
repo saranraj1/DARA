@@ -1,0 +1,132 @@
+# Reusable / template workflow for target repositories adopting DARA Lite CLI.
+# Copy into `<target-repo>/.github/workflows/dara-autofix.yml` and trigger on
+# failed CI runs or manual dispatch. Runs completely DB-free (`< 90s` TTFM)
+# with full Docker sandbox, SHA-256 test-file locking, and Draft PR safety.
+name: DARA Lite Autofix
+
+on:
+  workflow_call:
+    inputs:
+      error_json_path:
+        description: "Path to runtime/CI error payload JSON inside workspace"
+        type: string
+        required: true
+      language:
+        description: "Repository language (python | node | typescript | go)"
+        type: string
+        required: false
+        default: "python"
+      repro_test_path:
+        description: "Optional Fail-to-Pass repro test file path"
+        type: string
+        required: false
+        default: ""
+      open_draft_pr:
+        description: "Open a GitHub Draft PR (repair_mode=draft_only) when verified"
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      GROQ_API_KEY:
+        required: false
+      GOOGLE_API_KEY:
+        required: false
+      DARA_GITHUB_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      error_json_path:
+        description: "Path to error JSON payload"
+        type: string
+        required: true
+      language:
+        description: "python | node | typescript | go"
+        type: string
+        required: false
+        default: "python"
+      open_draft_pr:
+        description: "Open a GitHub Draft PR on verified fix"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  dara-lite-verify:
+    name: "DARA Lite Verify & Dossier"
+    runs-on: ubuntu-latest
+    env:
+      LLM_MODE: "groq"
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      GITHUB_PAT: ${{ secrets.DARA_GITHUB_TOKEN }}
+      DARA_DIR: "${{ runner.temp }}/dara"
+
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          path: target-repo
+          fetch-depth: 20
+
+      - name: Checkout DARA CLI
+        uses: actions/checkout@v4
+        with:
+          repository: saranraj1/DARA
+          ref: main
+          path: dara-cli
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install DARA Lite dependencies
+        run: |
+          pip install --quiet "poetry>=1.8.0"
+          cd dara-cli
+          poetry config virtualenvs.create false
+          poetry install --only main --no-interaction
+
+      - name: Build DARA sandbox image
+        if: inputs.language == 'python' || inputs.language == ''
+        run: |
+          docker build -t dara-sandbox:latest -f dara-cli/docker/sandbox/Dockerfile dara-cli
+
+      - name: Run DARA Doctor readiness check
+        working-directory: dara-cli
+        run: dara doctor --language "${{ inputs.language || 'python' }}"
+
+      - name: Run DARA Verify (DB-free Docker sandbox + anti-gaming gate)
+        id: verify
+        continue-on-error: true
+        working-directory: dara-cli
+        run: |
+          EXTRA_ARGS=""
+          if [ -n "${{ inputs.repro_test_path }}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --repro-test ../target-repo/${{ inputs.repro_test_path }}"
+          fi
+          if [ "${{ inputs.open_draft_pr }}" = "true" ] && [ -n "${GITHUB_PAT}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --open-pr --github-repo ${{ github.repository }}"
+          fi
+          dara verify \
+            --repo ../target-repo \
+            --error-json "../target-repo/${{ inputs.error_json_path }}" \
+            --language "${{ inputs.language || 'python' }}" \
+            --output-dir ../target-repo/.dara-output \
+            --json \
+            $EXTRA_ARGS
+
+      - name: Upload Proof-Carrying Verification Dossier & Scorecard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dara-verification-dossier
+          path: |
+            target-repo/.dara-output/verification_dossier.md
+            target-repo/.dara-output/patch.diff
+            target-repo/.dara-output/scorecard.json
+          if-no-files-found: warn
