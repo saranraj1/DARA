@@ -46,7 +46,7 @@ describe("artisan-admin workflows", () => {
     fireEvent.click(screen.getByRole("button", { name: /sign in with jwt/i }));
 
     await waitFor(() => {
-      expect(loginSpy).toHaveBeenCalledWith("admin", "supersecret", "default");
+      expect(loginSpy).toHaveBeenCalledWith("dara", "supersecret", "default");
       expect(screen.getByText("dashboard-home")).toBeInTheDocument();
     });
   });
@@ -201,5 +201,73 @@ describe("artisan-admin workflows", () => {
     expect(store.get("dara.access_token")).toBe(expiredJwt);
     expect(isAuthenticated()).toBe(false);
     expect(store.get("dara.access_token")).toBeUndefined();
+  });
+
+  it("renders Verification & Telemetry Drawer in Fixes and Errors details", async () => {
+    setAuthSession({ access_token: "jwt-1", username: "alice", org_id: "default", role: "admin" });
+
+    vi.spyOn(api, "fixes").mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 50,
+      items: [
+        {
+          id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          error_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+          error_class: "ZeroDivisionError",
+          strategy: "logic_error",
+          confidence: 0.94,
+          outcome: "pending",
+          pr_url: "https://github.com/saranraj1/dara-sandbox-target/pull/7",
+          files_changed: ["src/calc.py"],
+          created_at: new Date().toISOString(),
+          validation_pass: true,
+          sandbox_used_docker: true,
+          repro_verified: true,
+          sandbox_iterations: 2,
+          guard_findings: [{ code: "SPEC001", message: "Broad except blocked", line: 12 }],
+          stage_durations: { context_ms: 120, validation_ms: 8500, total_ms: 9100 },
+        },
+      ],
+    });
+    vi.spyOn(api, "fixDetail").mockResolvedValue({
+      id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      error_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      error_class: "ZeroDivisionError",
+      strategy: "logic_error",
+      confidence: 0.94,
+      outcome: "pending",
+      pr_url: "https://github.com/saranraj1/dara-sandbox-target/pull/7",
+      files_changed: ["src/calc.py"],
+      created_at: new Date().toISOString(),
+      validation_pass: true,
+      sandbox_used_docker: true,
+      repro_verified: true,
+      sandbox_iterations: 2,
+      guard_findings: [{ code: "SPEC001", message: "Broad except blocked", line: 12 }],
+      stage_durations: { context_ms: 120, validation_ms: 8500, total_ms: 9100 },
+    });
+    vi.spyOn(api, "subscribeEvents").mockReturnValue(() => {});
+
+    render(
+      <MemoryRouter>
+        <Fixes />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("ZeroDivisionError")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /aaaaaaaa/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("verification-telemetry-panel")).toBeInTheDocument();
+      expect(screen.getByText("isolated container")).toBeInTheDocument();
+      expect(screen.getByText("repro verified")).toBeInTheDocument();
+      expect(screen.getByText("2 / 3")).toBeInTheDocument();
+      expect(screen.getByText(/Broad except blocked/)).toBeInTheDocument();
+      expect(screen.getByText("8.50s")).toBeInTheDocument();
+    });
   });
 });

@@ -21,7 +21,25 @@ export interface StatsResponse {
   active_patterns?: number;
 }
 
-export interface AdminErrorItem {
+export interface GuardFindingItem {
+  code?: string;
+  message?: string;
+  reason?: string;
+  severity?: string;
+  line?: number;
+  [k: string]: unknown;
+}
+
+export interface VerificationTelemetry {
+  sandbox_used_docker?: boolean;
+  repro_verified?: boolean;
+  sandbox_iterations?: number;
+  guard_findings?: Array<GuardFindingItem | string>;
+  stage_durations?: Record<string, number>;
+  pr_url?: string | null;
+}
+
+export interface AdminErrorItem extends VerificationTelemetry {
   id: string;
   error_class: string;
   message: string;
@@ -37,9 +55,10 @@ export interface AdminErrorItem {
   source?: string | null;
   commit_sha?: string | null;
   branch?: string | null;
+  fixes?: AdminFixItem[];
 }
 
-export interface AdminFixItem {
+export interface AdminFixItem extends VerificationTelemetry {
   id: string;
   error_id: string;
   error_class?: string;
@@ -59,6 +78,7 @@ export interface AdminFixItem {
   patch_content?: string;
   fix_explanation?: string;
   test_results?: Record<string, unknown>;
+  semgrep_results?: Record<string, unknown>;
 }
 
 export interface AdminPatternItem {
@@ -343,7 +363,7 @@ export const api = {
 
   // Health
   health: () => get<{ status: string }>("/health"),
-  healthReady: () => get<{ status: string; checks?: Record<string, string> }>("/health/ready"),
+  healthReady: () => get<{ ready: boolean; failing?: string[]; status?: string; checks?: Record<string, string> }>("/health/ready"),
 
   // Admin stats & analytics
   stats: () => get<StatsResponse>("/api/v1/admin/stats"),
@@ -370,6 +390,7 @@ export const api = {
     get<{ total: number; page: number; page_size: number; items: AdminErrorItem[] }>(
       `/api/v1/admin/errors${toQuery(params)}`,
     ),
+  errorDetail: (errorId: string) => get<AdminErrorItem>(`/api/v1/admin/errors/${errorId}`),
   analyseError: (errorId: string) =>
     post<{ status: string; error_id: string; task_id?: string }>(`/api/v1/admin/errors/${errorId}/analyse`, {}),
   pipeline: (errorId: string) => get<Record<string, unknown>>(`/api/v1/admin/pipeline/${errorId}`),
@@ -428,13 +449,25 @@ export const api = {
     const controller = new AbortController();
     let stopped = false;
 
-    const connect = async () => {
+    const connect = async (retryAuth = true) => {
       try {
         const res = await fetch(`${BASE}/api/v1/events/stream`, {
           method: "GET",
           headers: buildHeaders({ Accept: "text/event-stream" }),
           signal: controller.signal,
         });
+        if (res.status === 401 && retryAuth) {
+          const refreshed = await tryRefreshToken();
+          if (refreshed && !stopped) {
+            await connect(false);
+            return;
+          }
+          clearAuthSession();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dara:auth-expired"));
+          }
+          throw new Error("SSE stream unauthorized: 401");
+        }
         if (!res.ok || !res.body) {
           throw new Error(`SSE stream failed: ${res.status}`);
         }

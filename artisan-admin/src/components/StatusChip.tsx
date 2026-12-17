@@ -49,8 +49,12 @@ export function statusTone(s: string): Tone {
     case "testing":
     case "draft":
       return "warn";
+    case "fixing":
+    case "validating":
+      return "info";
     case "escalated":
     case "rejected":
+    case "failed":
     case "fail":
     case "deprecated":
     case "retired":

@@ -47,10 +47,19 @@ interface ClassCount {
 
 function mapAdminError(e: AdminErrorItem): ErrorRow {
   const sev = e.severity === "critical" || e.severity === "high" || e.severity === "low" ? e.severity : "medium";
-  const st =
-    e.status === "analyzing" || e.status === "fixed" || e.status === "escalated" || e.status === "ignored"
-      ? e.status
-      : "pending";
+  const validStatuses = new Set([
+    "pending",
+    "analyzing",
+    "fixing",
+    "validating",
+    "fixed",
+    "failed",
+    "escalated",
+    "ignored",
+  ]);
+  const st: ErrorRow["status"] = validStatuses.has(e.status)
+    ? (e.status as ErrorRow["status"])
+    : "pending";
   return {
     id: e.id,
     error_class: e.error_class,
@@ -248,7 +257,7 @@ export default function Dashboard() {
           <div className="divide-y divide-border">
             {recent.length === 0 ? (
               <div className="px-4 py-8 text-center font-mono text-xs text-muted-foreground">
-                // no pipeline errors ingested yet. Send an event to POST /api/v1/errors to start.
+                // no pipeline errors ingested yet. Send an event to POST /api/v1/errors/ingest to start.
               </div>
             ) : (
               recent.map((e) => (

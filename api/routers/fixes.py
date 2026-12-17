@@ -66,7 +66,7 @@ async def _resolve_repo(fix, error) -> str | None:
 async def _create_pr(fix_id: str, fix, error, notes: str | None) -> str | None:
     """Create a GitHub PR from stored unified diff using GitHubPRCreator (Git Data API)."""
     try:
-        from output.github_pr import GitHubPRCreator
+        from output.github_pr import GitHubPRCreator, split_unified_diff_by_file
 
         repo = await _resolve_repo(fix, error)
         if not repo:
@@ -77,11 +77,10 @@ async def _create_pr(fix_id: str, fix, error, notes: str | None) -> str | None:
         files = getattr(fix, "files_changed", []) or []
         error_class = getattr(error, "error_class", "unknown") if error else "unknown"
 
-        patches = (
-            [{"file_path": fp, "unified_diff": patch_diff} for fp in files[:5]]
-            if files and patch_diff
-            else []
-        )
+        split_patches = split_unified_diff_by_file(patch_diff)
+        patches = [p for p in split_patches if p.get("file_path")][:5]
+        if not patches and files and patch_diff:
+            patches = [{"file_path": files[0], "unified_diff": patch_diff}]
         if not patches:
             logger.warning("No files/diff to create PR for fix %s", fix_id)
             return None
@@ -186,6 +185,21 @@ async def approve_fix(fix_id: str, body: FixApprovalRequest, request: Request) -
     pr_url = fix.pr_url
     if body.create_pr and not pr_url:
         pr_url = await _create_pr(fix_id, fix, error, body.reviewer_notes)
+
+    try:
+        from agents.memory import PatternMemory
+
+        fix_summary = (
+            body.reviewer_notes or f"Approved fix for {getattr(error, 'error_class', 'unknown')}"
+        )
+        await PatternMemory(postgres=pg).record_success(
+            error_class=getattr(error, "error_class", "") or "unknown",
+            root_cause_str=fix_summary,
+            fix_summary=fix_summary,
+            fix_id=fix_id,
+        )
+    except Exception as mem_err:
+        logger.debug("PatternMemory success recording skipped: %s", mem_err)
 
     logger.info("Fix approved fix_id=%s pr_url=%s", fix_id, pr_url)
 

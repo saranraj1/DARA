@@ -93,7 +93,7 @@ export default function Topology() {
           services: raw.services || [],
           has_error: (raw.error_span_count || 0) > 0,
           started_at: raw.started_at || new Date().toISOString(),
-          duration_ms: 250,
+          duration_ms: Number((raw as { duration_ms?: number }).duration_ms ?? 0),
         })));
       }
     } catch (err) {

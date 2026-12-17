@@ -13,6 +13,7 @@ import { TailRateSpark } from "@/components/TailRateSpark";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { beepCritical } from "@/lib/sound";
 import { api, isDemoMode, type AdminFixItem } from "@/lib/api";
+import { VerificationTelemetryPanel } from "@/components/VerificationTelemetryDrawer";
 
 const OUTCOMES = ["all", "pending", "accepted", "rejected", "auto_merged"];
 const SSE_FIX_EVENTS = ["fix.new", "fix.approved", "fix.rejected", "fix.auto_merged"];
@@ -41,6 +42,11 @@ function mapBackendFix(raw: AdminFixItem): FixRow {
     explanation: raw.fix_explanation || raw.reviewer_notes || "Generated fix awaiting review.",
     validation_output: raw.test_results ? JSON.stringify(raw.test_results, null, 2) : "No validation logs available.",
     created_at: raw.created_at,
+    sandbox_used_docker: raw.sandbox_used_docker,
+    repro_verified: raw.repro_verified,
+    sandbox_iterations: raw.sandbox_iterations,
+    guard_findings: raw.guard_findings,
+    stage_durations: raw.stage_durations,
   };
 }
 
@@ -354,6 +360,10 @@ function FixDetail({
               );
             })}
           </pre>
+        </Section>
+
+        <Section title="verification & telemetry">
+          <VerificationTelemetryPanel telemetry={f} />
         </Section>
 
         <Section title="validation output">

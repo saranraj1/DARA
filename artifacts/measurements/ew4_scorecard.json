@@ -1,0 +1,127 @@
+{
+  "phase": "EW-4",
+  "captured_at_utc": "2026-12-17T19:29:33.144097+00:00",
+  "git": {
+    "git_sha": "cecaa0e6afac68202a518c897f1ecb6580f56e7a",
+    "git_branch": "feat/production-readiness-p0-p2",
+    "dirty_files_count": 41,
+    "working_tree_clean": false
+  },
+  "tests": {
+    "skipped": false,
+    "exit_code": 0,
+    "duration_s": 324.11,
+    "passed": 506,
+    "failed": 0,
+    "errors": 0,
+    "skipped_tests": 0,
+    "coverage_pct": 66.33,
+    "key_module_coverage_pct": {
+      "output/github_pr.py": 76.62,
+      "validation/sandbox_runner.py": 83.45,
+      "validation/static_analyzer.py": 87.07,
+      "validation/engine.py": 94.92,
+      "monitoring/metrics.py": 100.0,
+      "api/routers/webhooks.py": 78.83,
+      "api/routers/admin.py": 37.67,
+      "storage/postgres.py": 31.14
+    }
+  },
+  "frontend": {
+    "dist_present": true,
+    "ui_entry_file": "index-AT6L7d_z.js",
+    "ui_entry_kb": 299.14,
+    "ui_chunk_count": 15,
+    "ui_total_js_kb": 991.61,
+    "ui_total_css_kb": 68.94
+  },
+  "docker": {
+    "docker_available": true,
+    "image_sizes": {
+      "dara-api:latest": "3.04GB",
+      "dara-admin-ui:latest": "75.2MB",
+      "dara-sandbox-golang:latest": "518MB",
+      "dara-sandbox:latest": "396MB"
+    }
+  },
+  "live": {
+    "live_checked": true,
+    "dara_containers": [
+      {
+        "name": "dara_celery_worker",
+        "cpu": "0.26%",
+        "mem_usage": "194MiB / 1.861GiB",
+        "mem_pct": "10.18%"
+      },
+      {
+        "name": "dara_api",
+        "cpu": "0.99%",
+        "mem_usage": "85.33MiB / 1.861GiB",
+        "mem_pct": "4.48%"
+      },
+      {
+        "name": "dara_celery_beat",
+        "cpu": "0.00%",
+        "mem_usage": "35.46MiB / 1.861GiB",
+        "mem_pct": "1.86%"
+      },
+      {
+        "name": "dara_admin_ui",
+        "cpu": "0.00%",
+        "mem_usage": "1.996MiB / 1.861GiB",
+        "mem_pct": "0.10%"
+      },
+      {
+        "name": "dara_grafana",
+        "cpu": "0.12%",
+        "mem_usage": "66.03MiB / 1.861GiB",
+        "mem_pct": "3.46%"
+      },
+      {
+        "name": "dara_postgres",
+        "cpu": "2.75%",
+        "mem_usage": "35.27MiB / 1.861GiB",
+        "mem_pct": "1.85%"
+      },
+      {
+        "name": "dara_prometheus",
+        "cpu": "0.00%",
+        "mem_usage": "49.18MiB / 1.861GiB",
+        "mem_pct": "2.58%"
+      },
+      {
+        "name": "dara_redis",
+        "cpu": "0.77%",
+        "mem_usage": "11.04MiB / 1.861GiB",
+        "mem_pct": "0.58%"
+      },
+      {
+        "name": "dara_neo4j",
+        "cpu": "1.31%",
+        "mem_usage": "235MiB / 1.861GiB",
+        "mem_pct": "12.33%"
+      },
+      {
+        "name": "dara_qdrant",
+        "cpu": "0.10%",
+        "mem_usage": "9.965MiB / 1.861GiB",
+        "mem_pct": "0.52%"
+      },
+      {
+        "name": "dara_jaeger",
+        "cpu": "0.04%",
+        "mem_usage": "24.62MiB / 1.861GiB",
+        "mem_pct": "1.29%"
+      },
+      {
+        "name": "dara_minio",
+        "cpu": "0.33%",
+        "mem_usage": "73.66MiB / 1.861GiB",
+        "mem_pct": "3.87%"
+      }
+    ],
+    "api_latency_ms": {
+      "error": "Live API unreachable (ReadTimeout)"
+    }
+  }
+}

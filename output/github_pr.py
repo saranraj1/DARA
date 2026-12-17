@@ -29,6 +29,68 @@ def _validate_rel_path(fp: str) -> str:
     return clean
 
 
+def split_unified_diff_by_file(diff_text: str) -> list[dict]:
+    """Split a single- or multi-file unified diff into per-file patch dictionaries."""
+    if not diff_text or not diff_text.strip():
+        return []
+
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    for line in diff_text.splitlines():
+        if line == "---" and current:
+            chunks.append(current)
+            current = []
+            continue
+        if line.startswith("--- ") and any(ln.startswith("+++ ") for ln in current):
+            chunks.append(current)
+            current = [line]
+            continue
+        current.append(line)
+    if current:
+        chunks.append(current)
+
+    parsed: list[dict] = []
+    for chunk in chunks:
+        cleaned = [ln for ln in chunk if ln.strip() or len(chunk) > 1]
+        if not cleaned:
+            continue
+        file_path = ""
+        for ln in cleaned:
+            if ln.startswith("+++ "):
+                candidate = ln[4:].strip().split("\t")[0]
+                if candidate.startswith(("b/", "a/")):
+                    candidate = candidate[2:]
+                if candidate and candidate != "/dev/null":
+                    file_path = candidate
+                    break
+        if not file_path:
+            for ln in cleaned:
+                if ln.startswith("--- "):
+                    candidate = ln[4:].strip().split("\t")[0]
+                    if candidate.startswith(("a/", "b/")):
+                        candidate = candidate[2:]
+                    if candidate and candidate != "/dev/null":
+                        file_path = candidate
+                        break
+        lines_changed = sum(
+            1
+            for ln in cleaned
+            if (ln.startswith("+") and not ln.startswith("+++ "))
+            or (ln.startswith("-") and not ln.startswith("--- "))
+        )
+        raw_chunk = "\n".join(cleaned)
+        if not raw_chunk.endswith("\n"):
+            raw_chunk += "\n"
+        parsed.append(
+            {
+                "file_path": file_path,
+                "unified_diff": raw_chunk,
+                "lines_changed": max(1, lines_changed),
+            }
+        )
+    return parsed
+
+
 def _regression_test_path(fix_id: str, language: str = "python") -> str:
     """Return deterministic regression test path inside the target repository."""
     short = _sanitize_segment(fix_id[:8], 8)
@@ -482,10 +544,15 @@ class GitHubPRCreator:
             branch = f"dara/distributed-fix-{trace_short}-{safe_svc}"
             explanation = fix_info.get("fix_explanation", "Distributed bug fix")
 
+            error_class_val = (
+                getattr(fault_cascade, "root_error_class", None)
+                or getattr(fault_cascade, "root_operation", None)
+                or "distributed_error"
+            )
             res = await self.create_pr(
                 repo_full_name=repo,
                 fix_id=trace_short,
-                error_class=fault_cascade.root_error_class or "distributed_error",
+                error_class=error_class_val,
                 patches=fix_info.get("patches", []),
                 fix_explanation=explanation,
                 branch_name=branch,

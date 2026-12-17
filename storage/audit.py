@@ -117,20 +117,22 @@ class AuditLogger:
         Use inside sync code or when you don't need the audit ID.
         """
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.create_task(
-                    self.record(
-                        action=action,
-                        actor=actor,
-                        resource_type=resource_type,
-                        resource_id=resource_id,
-                        before_state=before_state,
-                        after_state=after_state,
-                        ip_address=ip_address,
-                        extra_data=extra_data,
-                    )
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                self.record(
+                    action=action,
+                    actor=actor,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    ip_address=ip_address,
+                    extra_data=extra_data,
                 )
+            )
+        except RuntimeError:
+            # No running event loop in caller thread; skip non-blocking background audit
+            logger.debug("AuditLogger: skipped background task (no running loop)")
         except Exception as e:
             logger.warning("AuditLogger: background schedule failed: %s", e)
 

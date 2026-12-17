@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-07",
+  "language": "python",
+  "error_class": "null_reference",
+  "message": "AttributeError: 'NoneType' object has no attribute 'get' in extract_region",
+  "stack_trace": "File \"src/geo.py\", line 6, in extract_region\n    return payload.get(\"meta\", {}).get(\"region\") or \"us-east\"\nAttributeError: 'NoneType' object has no attribute 'get'",
+  "file_path": "src/geo.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "null_reference"
+}

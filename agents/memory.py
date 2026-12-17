@@ -172,7 +172,7 @@ class PatternMemory:
                     consolidation.on_fix_rejected(
                         error={"error_class": error_class},
                         fix=None,
-                        root_cause=None,
+                        root_cause={"root_cause": root_cause} if root_cause else None,
                         reason=failure_reason,
                     )
                 )

@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-04",
+  "language": "python",
+  "error_class": "index_out_of_range",
+  "message": "IndexError: list index out of range in peek_head on empty list",
+  "stack_trace": "File \"src/batch_queue.py\", line 6, in peek_head\n    return items[0]\nIndexError: list index out of range",
+  "file_path": "src/batch_queue.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "index_error"
+}

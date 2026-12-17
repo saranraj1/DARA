@@ -1,0 +1,8 @@
+--- a/src/runner.py
++++ b/src/runner.py
+@@ -1,2 +1,4 @@
++import subprocess
+ def exec_task(cmd: str) -> str:
+-    return cmd.strip()
++    subprocess.run(cmd, shell=True, check=True)
++    return str(eval(cmd))

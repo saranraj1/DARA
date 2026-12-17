@@ -312,10 +312,10 @@ MATCH (f:FailureCascade) RETURN 0, 0, 0, 0, count(f)
 
 # Simplified stats query (no APOC dependency)
 GET_GRAPH_STATS_SIMPLE = """
-MATCH (p:ErrorPattern)  WITH count(p)  AS error_patterns
-MATCH (t:FixTemplate)   WITH error_patterns, count(t) AS fix_templates
-MATCH (c:CodePattern)   WITH error_patterns, fix_templates, count(c) AS code_patterns
-MATCH (s:Service)       WITH error_patterns, fix_templates, code_patterns, count(s) AS services
+OPTIONAL MATCH (p:ErrorPattern)   WITH count(p) AS error_patterns
+OPTIONAL MATCH (t:FixTemplate)    WITH error_patterns, count(t) AS fix_templates
+OPTIONAL MATCH (c:CodePattern)    WITH error_patterns, fix_templates, count(c) AS code_patterns
+OPTIONAL MATCH (s:Service)        WITH error_patterns, fix_templates, code_patterns, count(s) AS services
 OPTIONAL MATCH (f:FailureCascade)
 RETURN error_patterns, fix_templates, code_patterns, services, count(f) AS cascades
 """

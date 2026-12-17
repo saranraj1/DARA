@@ -46,16 +46,18 @@ class BaseFixStrategy(ABC):
         sec_block = (
             f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
         )
+        target_file = error.get("_target_file_path") or bundle.erroring_file or "unknown"
+        target_code = error.get("_target_file_content") or bundle.erroring_code or "N/A"
         return (
             f"Error class : {error.get('error_class', 'unknown')}\n"
             f"Service     : {error.get('service', 'unknown')}\n"
             f"Message     : {error.get('message', '')[:300]}\n"
-            f"File        : {bundle.erroring_file or 'unknown'}\n"
+            f"File        : {target_file}\n"
             f"Function    : {bundle.erroring_function or 'unknown'}\n"
             f"Root cause  : {root_cause.root_cause}\n"
             f"Strategy    : {root_cause.suggested_strategy}\n"
             f"Confidence  : {root_cause.confidence:.2f}\n\n"
-            f"Erroring code:\n```\n{(bundle.erroring_code or 'N/A')[:1500]}\n```"
+            f"Target file code:\n```\n{str(target_code)[:6000]}\n```"
             f"{sec_block}"
         )
 

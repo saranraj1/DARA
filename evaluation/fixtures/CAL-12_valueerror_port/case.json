@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-12",
+  "language": "python",
+  "error_class": "logic_error",
+  "message": "ValueError: invalid literal for int() with base 10 in parse_port",
+  "stack_trace": "File \"src/net_parse.py\", line 6, in parse_port\n    return int(raw)\nValueError: invalid literal for int() with base 10",
+  "file_path": "src/net_parse.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "value_error"
+}

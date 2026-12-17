@@ -117,13 +117,28 @@ class SpanIngester:
 
         if callable(getattr(type(pg), "save_spans_batch", None)):
             try:
-                saved = await pg.save_spans_batch(spans)
+                batch_res = await pg.save_spans_batch(spans)
+                saved = (
+                    len(batch_res)
+                    if isinstance(batch_res, (list, tuple, set))
+                    else int(batch_res or 0)
+                )
                 trace_ids = {s.trace_id for s in spans if s.trace_id}
             except Exception as e:
                 logger.warning(
                     "SpanIngester: batch save failed (%s); falling back to per-span save", e
                 )
                 errors.append(str(e))
+                for span in spans:
+                    try:
+                        await pg.save_span(span)
+                        trace_ids.add(span.trace_id)
+                        saved += 1
+                    except Exception as span_err:
+                        logger.warning(
+                            "SpanIngester: failed to save span %s: %s", span.span_id, span_err
+                        )
+                        errors.append(str(span_err))
         else:
             for span in spans:
                 try:

@@ -177,7 +177,7 @@ def test_polyglot_sandbox_and_sibling_mount_resolution(tmp_path: Path):
     img_go, cmd_go, json_go, repro_go, _ = runner._build_execution_plan("go")
     assert "golang" in img_go
     assert json_go is False
-    assert repro_go == "_dara_repro_test.go"
+    assert repro_go == "dara_repro_test.go"
     assert "go test" in " ".join(cmd_go)
 
     shared_dir = tmp_path / "shared"

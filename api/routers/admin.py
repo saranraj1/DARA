@@ -22,6 +22,7 @@ import logging
 import os
 import uuid
 from datetime import UTC
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import APIKeyHeader
@@ -44,9 +45,42 @@ def _parse_uuid(raw_id: str, field_name: str = "id") -> uuid.UUID:
         return uuid.UUID(str(raw_id))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Invalid {field_name}: must be a valid UUID",
         ) from exc
+
+
+def _extract_fix_telemetry(fix_row: Any | None, run_row: Any | None = None) -> dict[str, Any]:
+    """Build normalized verification telemetry dict from Fix and PipelineRun rows."""
+    tr = getattr(fix_row, "test_results", None) or {}
+    sr = getattr(fix_row, "semgrep_results", None) or {}
+    sb = tr.get("sandbox") if isinstance(tr.get("sandbox"), dict) else {}
+    run_meta = getattr(run_row, "run_metadata", None) or {}
+
+    raw_guard = sr.get("guard_findings")
+    if not isinstance(raw_guard, list):
+        raw_guard = sr.get("findings") if isinstance(sr.get("findings"), list) else []
+
+    raw_durations = tr.get("stage_durations")
+    if not isinstance(raw_durations, dict):
+        raw_durations = (
+            run_meta.get("stage_durations")
+            if isinstance(run_meta.get("stage_durations"), dict)
+            else {}
+        )
+
+    sandbox_iterations = sb.get("iterations")
+    if sandbox_iterations is None and run_row is not None:
+        sandbox_iterations = getattr(run_row, "sandbox_iterations", 0)
+
+    return {
+        "sandbox_used_docker": bool(sb.get("used_docker", False)),
+        "repro_verified": bool(sb.get("repro_verified", False)),
+        "sandbox_iterations": int(sandbox_iterations or 0),
+        "guard_findings": list(raw_guard),
+        "stage_durations": dict(raw_durations),
+        "pr_url": getattr(fix_row, "pr_url", None) if fix_row is not None else None,
+    }
 
 
 async def _require_admin(
@@ -132,10 +166,10 @@ async def admin_errors(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> dict:
-    """Paginated errors list with optional filtering."""
-    from sqlalchemy import select
+    """Paginated errors list with optional filtering and verification telemetry."""
+    from sqlalchemy import func, select
 
-    from storage.models import Error
+    from storage.models import Error, Fix, PipelineRun
 
     postgres = get_postgres()
     offset = (page - 1) * page_size
@@ -157,18 +191,55 @@ async def admin_errors(
         if severity:
             total_q = total_q.where(Error.severity == severity)
 
-        from sqlalchemy import func
-
         total = await sess.scalar(select(func.count()).select_from(total_q.subquery()))
         rows = (await sess.execute(q.offset(offset).limit(page_size))).scalars().all()
 
-    return {
-        "total": total or 0,
-        "page": page,
-        "page_size": page_size,
-        "items": [
+        latest_fix_by_err: dict[str, Fix] = {}
+        latest_run_by_err: dict[str, PipelineRun] = {}
+        err_ids = [r.id for r in rows]
+        if err_ids:
+            try:
+                fix_rows = (
+                    (
+                        await sess.execute(
+                            select(Fix)
+                            .where(Fix.error_id.in_(err_ids))
+                            .order_by(Fix.created_at.desc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for f_row in fix_rows:
+                    eid = str(getattr(f_row, "error_id", ""))
+                    if eid and eid not in latest_fix_by_err:
+                        latest_fix_by_err[eid] = f_row
+
+                run_rows = (
+                    (
+                        await sess.execute(
+                            select(PipelineRun)
+                            .where(PipelineRun.error_id.in_(err_ids))
+                            .order_by(PipelineRun.started_at.desc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for run_row in run_rows:
+                    eid = str(getattr(run_row, "error_id", ""))
+                    if eid and eid not in latest_run_by_err:
+                        latest_run_by_err[eid] = run_row
+            except Exception as meta_exc:
+                logger.debug("admin_errors telemetry enrichment skipped: %s", meta_exc)
+
+    items: list[dict] = []
+    for r in rows:
+        eid = str(r.id)
+        telem = _extract_fix_telemetry(latest_fix_by_err.get(eid), latest_run_by_err.get(eid))
+        items.append(
             {
-                "id": str(r.id),
+                "id": eid,
                 "error_class": r.error_class,
                 "message": r.message[:200],
                 "service": r.service,
@@ -176,7 +247,7 @@ async def admin_errors(
                 "status": r.status,
                 "created_at": r.created_at.isoformat(),
                 "signature": r.signature,
-                # XAI fields
+                # XAI & verification telemetry fields
                 "file_path": r.file_path,
                 "line_number": r.line_number,
                 "stack_trace": (r.stack_trace or "")[:1500],
@@ -184,9 +255,15 @@ async def admin_errors(
                 "source": r.source,
                 "commit_sha": r.commit_sha,
                 "branch": r.branch,
+                **telem,
             }
-            for r in rows
-        ],
+        )
+
+    return {
+        "total": total or 0,
+        "page": page,
+        "page_size": page_size,
+        "items": items,
     }
 
 
@@ -194,10 +271,10 @@ async def admin_errors(
     "/errors/{error_id}", summary="Full error detail", dependencies=[Depends(_require_admin)]
 )
 async def admin_error_detail(error_id: str) -> dict:
-    """Returns the complete error record including stack trace and all metadata."""
+    """Returns the complete error record including stack trace and verification telemetry."""
     from sqlalchemy import func, select
 
-    from storage.models import Error, Fix
+    from storage.models import Error, Fix, PipelineRun
 
     parsed_id = _parse_uuid(error_id, "error_id")
     postgres = get_postgres()
@@ -216,6 +293,16 @@ async def admin_error_detail(error_id: str) -> dict:
             .scalars()
             .all()
         )
+        run_row = (
+            await sess.execute(
+                select(PipelineRun)
+                .where(PipelineRun.error_id == e.id)
+                .order_by(PipelineRun.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    top_fix = fixes[0] if fixes else None
+    telem = _extract_fix_telemetry(top_fix, run_row)
     return {
         "id": str(e.id),
         "error_class": e.error_class,
@@ -234,14 +321,15 @@ async def admin_error_detail(error_id: str) -> dict:
         "deploy_id": e.deploy_id,
         "created_at": e.created_at.isoformat(),
         "fix_count": fix_count or 0,
+        **telem,
         "fixes": [
             {
                 "id": str(f.id),
                 "strategy": f.strategy,
                 "confidence": f.confidence,
                 "outcome": f.outcome,
-                "pr_url": f.pr_url,
                 "created_at": f.created_at.isoformat(),
+                **_extract_fix_telemetry(f, run_row),
             }
             for f in fixes
         ],
@@ -257,7 +345,7 @@ async def admin_fixes(
     """Paginated fixes list with optional outcome filter."""
     from sqlalchemy import func, select
 
-    from storage.models import Error, Fix
+    from storage.models import Error, Fix, PipelineRun
 
     postgres = get_postgres()
     offset = (page - 1) * page_size
@@ -276,6 +364,28 @@ async def admin_fixes(
         total = await sess.scalar(count_q)
         rows = (await sess.execute(q.offset(offset).limit(page_size))).all()
 
+        latest_run_by_err: dict[str, PipelineRun] = {}
+        err_ids = list({r.error_id for r, _, _ in rows if getattr(r, "error_id", None)})
+        if err_ids:
+            try:
+                run_rows = (
+                    (
+                        await sess.execute(
+                            select(PipelineRun)
+                            .where(PipelineRun.error_id.in_(err_ids))
+                            .order_by(PipelineRun.started_at.desc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for run_row in run_rows:
+                    eid = str(getattr(run_row, "error_id", ""))
+                    if eid and eid not in latest_run_by_err:
+                        latest_run_by_err[eid] = run_row
+            except Exception as run_exc:
+                logger.debug("admin_fixes run lookup skipped: %s", run_exc)
+
     return {
         "total": total or 0,
         "page": page,
@@ -289,10 +399,9 @@ async def admin_fixes(
                 "strategy": r.strategy,
                 "confidence": r.confidence,
                 "outcome": r.outcome,
-                "pr_url": r.pr_url,
                 "files_changed": r.files_changed,
                 "created_at": r.created_at.isoformat(),
-                # XAI fields
+                # XAI & verification telemetry fields
                 "lines_changed": r.lines_changed,
                 "validation_pass": r.validation_pass,
                 "reviewer_notes": r.reviewer_notes or "",
@@ -300,6 +409,8 @@ async def admin_fixes(
                 "coverage_delta": r.coverage_delta,
                 "patch_preview": (r.patch_content or "")[:800],
                 "test_results": r.test_results or {},
+                "semgrep_results": getattr(r, "semgrep_results", None) or {},
+                **_extract_fix_telemetry(r, latest_run_by_err.get(str(r.error_id))),
             }
             for r, err_class, service in rows
         ],
@@ -313,7 +424,7 @@ async def admin_fix_detail(fix_id: str) -> dict:
     """Returns the complete fix record including patch content and validation results."""
     from sqlalchemy import select
 
-    from storage.models import AuditLog, Error, Fix
+    from storage.models import AuditLog, Error, Fix, PipelineRun
 
     parsed_id = _parse_uuid(fix_id, "fix_id")
     postgres = get_postgres()
@@ -323,6 +434,14 @@ async def admin_fix_detail(fix_id: str) -> dict:
             raise HTTPException(status_code=404, detail="Fix not found")
         # Linked error
         error = await sess.get(Error, f.error_id)
+        run_row = (
+            await sess.execute(
+                select(PipelineRun)
+                .where(PipelineRun.error_id == f.error_id)
+                .order_by(PipelineRun.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
         # Audit entries for this fix
         audit_rows = (
             (
@@ -355,13 +474,13 @@ async def admin_fix_detail(fix_id: str) -> dict:
         },
     }
     breakdown = strategy_weights.get(f.strategy or "", {"overall": round(conf, 2)})
+    telem = _extract_fix_telemetry(f, run_row)
     return {
         "id": str(f.id),
         "error_id": str(f.error_id),
         "strategy": f.strategy,
         "confidence": f.confidence,
         "outcome": f.outcome,
-        "pr_url": f.pr_url,
         "files_changed": f.files_changed or [],
         "lines_changed": f.lines_changed,
         "validation_pass": f.validation_pass,
@@ -373,7 +492,8 @@ async def admin_fix_detail(fix_id: str) -> dict:
         "semgrep_results": f.semgrep_results or {},
         "created_at": f.created_at.isoformat(),
         "approved_at": f.approved_at.isoformat() if f.approved_at else None,
-        # XAI
+        # XAI + verification telemetry
+        **telem,
         "confidence_breakdown": breakdown,
         "strategy_rationale": _strategy_rationale(f.strategy, f.confidence),
         "error_context": {
@@ -1173,7 +1293,7 @@ async def admin_workers() -> dict:
 
         from workers.main import celery_app
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         # We use a timeout to prevent hanging if Celery is down
         def _get_stats():
@@ -1667,7 +1787,7 @@ class RepoPolicyRequest(BaseModel):
     repo_full_name: str = Field(..., min_length=3, description="GitHub owner/repo slug")
     default_branch: str = Field(default="main", min_length=1)
     language: str = Field(default="python", min_length=1)
-    repair_mode: str = Field(default="draft_only", pattern="^(draft_only|auto_merge)$")
+    repair_mode: str = Field(default="draft_only", pattern="^(draft_only|auto_pr|auto_merge)$")
     test_command: str | None = Field(default=None)
     auto_merge_min_confidence: float = Field(default=0.88, ge=0.0, le=1.0)
     require_repro_test: bool = Field(default=True)

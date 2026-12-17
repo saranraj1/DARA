@@ -275,16 +275,15 @@ class TestRunner:
                 return True
 
         if shutil.which("patch"):
-            original_text = target.read_text(encoding="utf-8", errors="replace")
             proc = subprocess.run(
-                ["patch", "-p1", "--output=-"],
-                input=original_text + "\n" + diff,
+                ["patch", "-p1", "--forward", "-s"],
+                input=diff,
                 capture_output=True,
                 text=True,
+                cwd=str(sb_root),
                 timeout=10,
             )
             if proc.returncode == 0:
-                target.write_text(proc.stdout, encoding="utf-8")
                 return True
 
         return False

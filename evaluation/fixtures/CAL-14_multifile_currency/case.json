@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-14",
+  "language": "python",
+  "error_class": "KeyError",
+  "message": "KeyError: 'GBP' in src/currency.py get_rate called by src/invoice.py compute_usd_total",
+  "stack_trace": "File \"src/invoice.py\", line 6, in compute_usd_total\n    return round(amount * get_rate(currency), 2)\nFile \"src/currency.py\", line 7, in get_rate\n    return RATES[code]\nKeyError: 'GBP'",
+  "file_path": "src/currency.py",
+  "line_number": 7,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "multi_file"
+}

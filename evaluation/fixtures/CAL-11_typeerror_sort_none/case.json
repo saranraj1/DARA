@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-11",
+  "language": "python",
+  "error_class": "type_mismatch",
+  "message": "TypeError: '<' not supported between instances of 'NoneType' and 'int' in sort_jobs",
+  "stack_trace": "File \"src/scheduler.py\", line 6, in sort_jobs\n    return sorted(jobs, key=lambda j: j.get(\"priority\"))\nTypeError: '<' not supported between instances of 'NoneType' and 'int'",
+  "file_path": "src/scheduler.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "type_mismatch"
+}

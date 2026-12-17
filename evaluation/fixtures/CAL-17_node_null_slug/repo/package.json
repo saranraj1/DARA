@@ -1,0 +1,7 @@
+{
+  "name": "dara-cal-node",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/slug.test.mjs"
+  }
+}

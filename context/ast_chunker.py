@@ -453,7 +453,7 @@ class ASTChunker:
                     service=svc,
                 )
             )
-        return chunks or self._file_chunk(fp, source, svc, lang)
+        return chunks or self._file_chunk(fp, source, lang, svc)
 
     def _split(
         self,

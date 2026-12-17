@@ -448,13 +448,15 @@ class AnomalyDetector:
                 f"Time   : {alert.triggered_at.strftime('%H:%M:%S UTC')}"
             )
             if self._slack:
-                await self._slack.send_text(msg)
+                if hasattr(self._slack, "send_simple"):
+                    await self._slack.send_simple(msg)
+                elif hasattr(self._slack, "send_text"):
+                    await self._slack.send_text(msg)
             else:
-                from output.slack_notifier import get_slack_notifier
+                from output.slack_notifier import SlackNotifier
 
-                slack = get_slack_notifier()
-                if slack:
-                    await slack.send_text(msg)
+                slack = SlackNotifier()
+                await slack.send_simple(msg)
         except Exception as e:
             logger.debug("_notify_slack: %s", e)
 

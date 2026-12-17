@@ -40,23 +40,27 @@ logging.basicConfig(
 logger = logging.getLogger("dara.retention")
 
 
-async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
+async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> tuple[int, list[str]]:
     """
     Delete error_events (and cascade to pipeline_runs, fixes) older than cutoff.
-    Returns the count of deleted errors.
+    Returns (count_deleted_or_matched, matching_error_ids).
     """
     from sqlalchemy import delete, func, select
 
     from storage.models import Error, PipelineRun
 
     async with pg.session() as sess:
-        # Count what we're about to delete
         count_result = await sess.execute(select(func.count()).where(Error.created_at < cutoff))
         count = count_result.scalar() or 0
 
         if count == 0:
             logger.info("Retention: no errors older than %s", cutoff.date())
-            return 0
+            return 0, []
+
+        old_ids = (
+            (await sess.execute(select(Error.id).where(Error.created_at < cutoff))).scalars().all()
+        )
+        old_id_strs = [str(eid) for eid in old_ids]
 
         logger.info(
             "Retention: found %d errors older than %s (%s cutoff)",
@@ -66,12 +70,7 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
         )
 
         if dry_run:
-            return count
-
-        # Collect IDs to delete (for Qdrant cleanup)
-        old_ids = (
-            (await sess.execute(select(Error.id).where(Error.created_at < cutoff))).scalars().all()
-        )
+            return count, old_id_strs
 
         # Delete pipeline_runs first (foreign key constraint)
         pr_del = await sess.execute(delete(PipelineRun).where(PipelineRun.error_id.in_(old_ids)))
@@ -81,27 +80,35 @@ async def purge_old_errors(pg, cutoff: datetime, dry_run: bool) -> int:
         err_del = await sess.execute(delete(Error).where(Error.id.in_(old_ids)))
         logger.info("Retention: deleted %d errors", err_del.rowcount)
 
-    return count
+    return count, old_id_strs
 
 
-async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
+async def purge_qdrant_vectors(
+    cutoff: datetime, dry_run: bool, error_ids: list[str] | None = None
+) -> int:
     """
-    Delete Qdrant vectors for errors older than cutoff.
-    Uses the payload field 'created_at' stored on each vector point.
-    Returns the count of deleted vectors.
+    Delete Qdrant vectors for errors older than cutoff from `error_embeddings`.
+    Matches both payload `created_at <= cutoff` and explicit Postgres `error_ids`.
+    Returns the count of deleted (or dry-run matched) vectors.
     """
+    client = None
     try:
         from qdrant_client import AsyncQdrantClient
-        from qdrant_client.models import FieldCondition, Filter, Range
+        from qdrant_client.models import FieldCondition, Filter, PointIdsList, Range
 
         from config.settings import get_settings
+        from storage.qdrant_client import ERROR_COLLECTION
 
         settings = get_settings()
         client = AsyncQdrantClient(url=settings.qdrant_url)
+        collections = {c.name for c in (await client.get_collections()).collections}
+        if ERROR_COLLECTION not in collections:
+            logger.info(
+                "Retention[Qdrant]: collection %s not present — 0 vectors", ERROR_COLLECTION
+            )
+            return 0
 
         cutoff_ts = cutoff.timestamp()
-
-        # Filter: points older than cutoff
         scroll_filter = Filter(
             must=[
                 FieldCondition(
@@ -111,15 +118,18 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
             ]
         )
 
-        # Scroll to count first
         results, _ = await client.scroll(
-            collection_name="error_contexts",
+            collection_name=ERROR_COLLECTION,
             scroll_filter=scroll_filter,
             limit=10000,
             with_payload=False,
             with_vectors=False,
         )
-        count = len(results)
+        point_ids_set = {str(r.id) for r in results}
+        for eid in error_ids or []:
+            point_ids_set.add(str(eid))
+        point_ids = sorted(point_ids_set)
+        count = len(point_ids)
 
         if count == 0:
             logger.info("Retention[Qdrant]: no vectors older than %s", cutoff.date())
@@ -135,10 +145,9 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
         if dry_run:
             return count
 
-        point_ids = [r.id for r in results]
         await client.delete(
-            collection_name="error_contexts",
-            points_selector=point_ids,
+            collection_name=ERROR_COLLECTION,
+            points_selector=PointIdsList(points=point_ids),
         )
         logger.info("Retention[Qdrant]: deleted %d vectors", count)
         return count
@@ -146,6 +155,12 @@ async def purge_qdrant_vectors(cutoff: datetime, dry_run: bool) -> int:
     except Exception as e:
         logger.warning("Retention[Qdrant]: skipped — %s", e)
         return 0
+    finally:
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                pass
 
 
 async def main(days: int, dry_run: bool) -> int:
@@ -166,8 +181,8 @@ async def main(days: int, dry_run: bool) -> int:
         logger.error("Cannot connect to Postgres: %s", e)
         return 1
 
-    pg_deleted = await purge_old_errors(pg, cutoff, dry_run)
-    qd_deleted = await purge_qdrant_vectors(cutoff, dry_run)
+    pg_deleted, old_id_strs = await purge_old_errors(pg, cutoff, dry_run)
+    qd_deleted = await purge_qdrant_vectors(cutoff, dry_run, error_ids=old_id_strs)
 
     await pg.close()
 

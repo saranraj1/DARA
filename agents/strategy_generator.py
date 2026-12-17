@@ -337,7 +337,7 @@ OUTPUT FORMAT (strict JSON array, no markdown):
             pg = self._get_pg()
             cutoff = datetime.now(UTC) - timedelta(days=14)
             sql = text("""
-                SELECT COALESCE(NULLIF(f.reviewer_notes, ''), f.fix_explanation)
+                SELECT COALESCE(NULLIF(f.reviewer_notes, ''), LEFT(f.patch_content, 400))
                 FROM fixes f
                 JOIN errors e ON e.id = f.error_id
                 WHERE e.error_class = :ec
@@ -359,7 +359,7 @@ OUTPUT FORMAT (strict JSON array, no markdown):
 
             pg = self._get_pg()
             sql = text("""
-                SELECT f.fix_explanation
+                SELECT COALESCE(NULLIF(f.reviewer_notes, ''), LEFT(f.patch_content, 400))
                 FROM fixes f
                 JOIN errors e ON e.id = f.error_id
                 WHERE e.error_class = :ec

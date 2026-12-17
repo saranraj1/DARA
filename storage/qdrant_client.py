@@ -134,11 +134,15 @@ class QdrantStore:
     ) -> None:
         """
         Store an error embedding for similarity lookup.
-        payload: error_class, message_summary, service, outcome, fix_id
+        payload: error_class, message_summary, service, outcome, fix_id, created_at
         """
+        from datetime import UTC, datetime
+
+        enriched = dict(payload)
+        enriched.setdefault("created_at", datetime.now(UTC).timestamp())
         await self._client.upsert(
             collection_name=ERROR_COLLECTION,
-            points=[PointStruct(id=error_id, vector=vector, payload=payload)],
+            points=[PointStruct(id=error_id, vector=vector, payload=enriched)],
         )
 
     async def search_similar_errors(

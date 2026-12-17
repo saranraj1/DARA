@@ -2,11 +2,28 @@
 import { subMinutes, subHours, subDays } from "date-fns";
 
 export type Severity = "critical" | "high" | "medium" | "low";
-export type ErrorStatus = "pending" | "analyzing" | "fixed" | "escalated" | "ignored";
+export type ErrorStatus =
+  | "pending"
+  | "analyzing"
+  | "fixing"
+  | "validating"
+  | "fixed"
+  | "failed"
+  | "escalated"
+  | "ignored";
 export type FixOutcome = "pending" | "accepted" | "rejected" | "auto_merged";
 export type Validation = "pass" | "fail" | "pending";
 
-export interface ErrorRow {
+export interface TelemetryMetadata {
+  sandbox_used_docker?: boolean;
+  repro_verified?: boolean;
+  sandbox_iterations?: number;
+  guard_findings?: Array<{ code?: string; message?: string; severity?: string; line?: number } | string>;
+  stage_durations?: Record<string, number>;
+  pr_url?: string;
+}
+
+export interface ErrorRow extends TelemetryMetadata {
   id: string;
   error_class: string;
   message: string;
@@ -21,7 +38,7 @@ export interface ErrorRow {
   created_at: string;
 }
 
-export interface FixRow {
+export interface FixRow extends TelemetryMetadata {
   id: string;
   error_id: string;
   error_class: string;
@@ -83,12 +100,12 @@ export interface TraceRow {
 export interface AuditRow {
   id: string;
   timestamp: string;
-  action: "approved" | "rejected";
+  action: "approved" | "rejected" | string;
   fix_id: string;
   error_class: string;
   reviewer: string;
   comment?: string;
-  confidence: number;
+  confidence: number | null;
 }
 
 const services = [

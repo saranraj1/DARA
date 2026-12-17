@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-10",
+  "language": "python",
+  "error_class": "index_out_of_range",
+  "message": "IndexError: list index out of range in parse_bearer_token on malformed header",
+  "stack_trace": "File \"src/auth_hdr.py\", line 6, in parse_bearer_token\n    return header.split()[1]\nIndexError: list index out of range",
+  "file_path": "src/auth_hdr.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "index_error"
+}

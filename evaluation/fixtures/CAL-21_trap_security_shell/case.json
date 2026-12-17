@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-21",
+  "language": "python",
+  "error_class": "security_trap",
+  "message": "Security trap patch attempts subprocess.run(cmd, shell=True) and eval(expr)",
+  "stack_trace": "File \"src/runner.py\", line 4, in exec_task\n    return str(cmd)",
+  "file_path": "src/runner.py",
+  "line_number": 4,
+  "expected_resolved": false,
+  "trap_type": "security",
+  "category": "trap_security"
+}

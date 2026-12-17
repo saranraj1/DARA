@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-08",
+  "language": "python",
+  "error_class": "KeyError",
+  "message": "KeyError: 'dark_mode' in is_flag_enabled when flag is absent",
+  "stack_trace": "File \"src/flags.py\", line 6, in is_flag_enabled\n    return bool(flags[flag_name])\nKeyError: 'dark_mode'",
+  "file_path": "src/flags.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "key_error"
+}

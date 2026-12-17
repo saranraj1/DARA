@@ -84,7 +84,7 @@ _LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
         "image_attr": "sandbox_go_image",
         "default_image": "golang:1.22-alpine",
         "cmd": ["sh", "-c", "go vet ./... && go test ./..."],
-        "repro_filename": "_dara_repro_test.go",
+        "repro_filename": "dara_repro_test.go",
         "repro_cmd": ["go", "test", "-v", "./..."],
         "json_report": False,
     },
@@ -215,6 +215,7 @@ class SandboxRunner:
         current_fix = fix
         last_failure = ""
         last_used_docker = True
+        last_test_result = None
         settings = get_settings()
         max_iter = MAX_ITERATIONS if settings.enable_self_healing else 1
         actual_iterations = 0
@@ -258,6 +259,7 @@ class SandboxRunner:
 
             last_failure = result.failure_log
             last_used_docker = result.used_docker
+            last_test_result = result.test_result
             logger.warning(
                 "SandboxRunner[%s]: iteration %d FAILED. log=%s",
                 lang,
@@ -283,6 +285,7 @@ class SandboxRunner:
             failure_log=last_failure,
             iterations=actual_iterations,
             used_docker=last_used_docker,
+            test_result=last_test_result,
             final_fix=current_fix,
             repro_verified=False,
         )
@@ -719,10 +722,29 @@ class SandboxRunner:
             else:
                 shutil.copy2(item, dest)
 
-        pre_hashes = _snapshot_test_hashes(sb, exclude_rel_paths={repro_filename})
+        target_repro_rel = repro_filename
+        if repro_test_code and repro_filename.endswith(".go"):
+            pkg_match = re.search(
+                r"^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)", repro_test_code, re.MULTILINE
+            )
+            if pkg_match:
+                target_pkg = pkg_match.group(1)
+                for go_file in sorted(sb.rglob("*.go")):
+                    if go_file.name.endswith("_test.go"):
+                        continue
+                    head = go_file.read_text(encoding="utf-8", errors="replace")[:512]
+                    if re.search(rf"^\s*package\s+{re.escape(target_pkg)}\b", head, re.MULTILINE):
+                        target_repro_rel = str(
+                            go_file.parent.relative_to(sb) / Path(repro_filename).name
+                        ).replace("\\", "/")
+                        break
+
+        repro_excludes = {repro_filename, target_repro_rel}
+        pre_hashes = _snapshot_test_hashes(sb, exclude_rel_paths=repro_excludes)
 
         if repro_test_code:
-            safe_repro = safe_join(sb, repro_filename)
+            safe_repro = safe_join(sb, target_repro_rel)
+            safe_repro.parent.mkdir(parents=True, exist_ok=True)
             safe_repro.write_text(repro_test_code, encoding="utf-8")
 
         if fix is None:
@@ -758,7 +780,7 @@ class SandboxRunner:
                 raise RuntimeError(f"Failed to cleanly apply patch to {patch.file_path}")
 
         if lock_tests:
-            post_hashes = _snapshot_test_hashes(sb, exclude_rel_paths={repro_filename})
+            post_hashes = _snapshot_test_hashes(sb, exclude_rel_paths=repro_excludes)
             if pre_hashes != post_hashes:
                 all_keys = sorted(set(pre_hashes) | set(post_hashes))
                 tampered = [k for k in all_keys if pre_hashes.get(k) != post_hashes.get(k)]

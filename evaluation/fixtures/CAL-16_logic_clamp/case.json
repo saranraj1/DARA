@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-16",
+  "language": "python",
+  "error_class": "logic_error",
+  "message": "AssertionError in clamp_window: inverted min/max clamp returns high when value < low",
+  "stack_trace": "File \"src/throttle.py\", line 8, in clamp_window\n    if seconds < low: return high\nAssertionError: expected low=5 got 60",
+  "file_path": "src/throttle.py",
+  "line_number": 8,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "logic_error"
+}

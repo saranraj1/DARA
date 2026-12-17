@@ -232,11 +232,12 @@ async def _run_approve_pipeline(fix_id: str, slack_user: str, response_url: str)
             reviewer_notes=f"Approved by @{slack_user} via Slack",
         )
 
-        patches = (
-            [{"file_path": fp, "unified_diff": patch_content} for fp in files_changed[:5]]
-            if files_changed and patch_content
-            else []
-        )
+        from output.github_pr import split_unified_diff_by_file
+
+        split_patches = split_unified_diff_by_file(patch_content)
+        patches = [p for p in split_patches if p.get("file_path")][:5]
+        if not patches and files_changed and patch_content:
+            patches = [{"file_path": files_changed[0], "unified_diff": patch_content}]
 
         pr_url = fix_row.pr_url
         branch = None

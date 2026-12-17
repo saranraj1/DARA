@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-05",
+  "language": "python",
+  "error_class": "type_mismatch",
+  "message": "TypeError: unsupported operand type(s) for -: 'float' and 'NoneType' in net_total",
+  "stack_trace": "File \"src/pricing.py\", line 6, in net_total\n    return max(0.0, price - discount)\nTypeError: unsupported operand type(s) for -: 'float' and 'NoneType'",
+  "file_path": "src/pricing.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "type_mismatch"
+}

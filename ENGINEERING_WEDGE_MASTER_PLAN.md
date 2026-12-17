@@ -315,10 +315,10 @@ flowchart LR
 - Keep `auto_merge` disabled (`draft_only`) until live repository history clears `>= 90%` PR acceptance across `>= 20` PRs with `0` reverts.
 
 #### Acceptance & Exit Criteria
-- [ ] `20+` executable fixtures complete via live `SandboxRunner` and generate `artifacts/measurements/ew4_scorecard.json`.
-- [ ] `ruff check`, `ruff format --check`, `pytest --cov` (`>= 65%`), frontend lint/tsc/Vitest/Vite build, and live Chromium UI QA all pass after final edits.
-- [ ] `docker-compose.prod.yml` config + staging/prod dry-run burn-in + `scripts/retention_cleanup.py` verified.
-- [ ] `RESEARCH_HANDOFF_READINESS.md`, `OPERATIONAL_RUNBOOK.md`, `docs/agent-memory/*`, and `PROJECT_REGISTRY.md` synced and committed locally on `feat/production-readiness-p0-p2`.
+- [x] `20+` executable fixtures complete via live `SandboxRunner` and generate `artifacts/measurements/ew4_scorecard.json`.
+- [x] `ruff check`, `ruff format --check`, `pytest --cov` (`>= 65%`), frontend lint/tsc/Vitest/Vite build, and live Chromium UI QA all pass after final edits.
+- [x] `docker-compose.prod.yml` config + staging/prod dry-run burn-in + `scripts/retention_cleanup.py` verified.
+- [x] `RESEARCH_HANDOFF_READINESS.md`, `OPERATIONAL_RUNBOOK.md`, `docs/agent-memory/*`, and `PROJECT_REGISTRY.md` synced and committed locally on `feat/production-readiness-p0-p2`.
 
 #### Minimum Acceptable Risk & Rollback
 - *Accepted Risk:* Full 20-fixture live calibration run takes 5–15 minutes (keep it separate from fast PR CI in `ci.yml`).

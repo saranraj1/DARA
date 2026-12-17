@@ -9,12 +9,17 @@ import { toast } from "sonner";
 import { api, isDemoMode, type AdminAuditItem } from "@/lib/api";
 
 function mapAudit(raw: AdminAuditItem): AuditRow {
-  let actionVal: AuditRow["action"] = "approved";
-  if (raw.action === "fix_rejected" || raw.action === "rejected" || String(raw.action).includes("reject")) {
+  const act = String(raw.action || "");
+  let actionVal: string = act || "approved";
+  if (act === "fix_rejected" || act === "rejected" || act.includes("reject")) {
     actionVal = "rejected";
+  } else if (act === "fix_approved" || act === "approved" || act === "auto_merged") {
+    actionVal = "approved";
   }
-  const confRaw = raw.confidence ?? 0.8;
-  const confidence = Math.round(confRaw <= 1.0 ? confRaw * 100 : confRaw);
+  const confidence =
+    typeof raw.confidence === "number"
+      ? Math.round(raw.confidence <= 1.0 ? raw.confidence * 100 : raw.confidence)
+      : null;
   return {
     id: raw.id,
     timestamp: raw.created_at,
@@ -70,7 +75,7 @@ export default function Audit() {
         csvCell(r.error_class),
         csvCell(r.reviewer),
         csvCell(r.comment),
-        csvCell(r.confidence),
+        csvCell(r.confidence != null ? `${r.confidence}%` : ""),
       ].join(",")),
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -144,7 +149,9 @@ export default function Audit() {
                       <td className="px-4 py-2 text-signal-info">{r.error_class}</td>
                       <td className="px-4 py-2 text-foreground">{r.reviewer}</td>
                       <td className="px-4 py-2 text-muted-foreground italic max-w-md truncate">{r.comment || <span className="not-italic text-muted-foreground/40">—</span>}</td>
-                      <td className="px-4 py-2 tabular-nums text-foreground">{r.confidence}%</td>
+                      <td className="px-4 py-2 tabular-nums text-foreground">
+                        {r.confidence != null ? `${r.confidence}%` : "—"}
+                      </td>
                     </tr>
                   ))
                 )}

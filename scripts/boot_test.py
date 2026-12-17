@@ -262,14 +262,14 @@ def run_api_checks() -> dict[str, bool]:
         ("GET /health/ready", "GET", "/health/ready", None, 200),
         ("GET /docs", "GET", "/docs", None, 200),
         ("POST /errors/ingest (no body)", "POST", "/api/v1/errors/ingest", {}, 422),
-        ("GET /errors/unknown", "GET", "/api/v1/errors/unknown", None, 404),
-        ("GET /fixes/unknown", "GET", "/api/v1/fixes/unknown", None, 404),
+        ("GET /errors/unknown (no token)", "GET", "/api/v1/errors/unknown", None, 401),
+        ("GET /fixes/unknown (no token)", "GET", "/api/v1/fixes/unknown", None, 401),
         ("GET /admin/stats (no token)", "GET", "/api/v1/admin/stats", None, 401),
         ("GET /admin/stats (with token)", "GET", "/api/v1/admin/stats", None, 200),
         ("POST /webhooks/github (no sig)", "POST", "/api/v1/webhooks/github", {}, 401),
         ("GET /api/v1/metrics", "GET", "/api/v1/metrics", None, 200),
-        ("GET /api/v1/traces", "GET", "/api/v1/traces", None, 401),  # Admin protected
-        ("GET /api/v1/topology", "GET", "/api/v1/topology", None, 200),
+        ("GET /api/v1/traces (no token)", "GET", "/api/v1/traces", None, 401),
+        ("GET /api/v1/topology (no token)", "GET", "/api/v1/topology", None, 401),
     ]
 
     admin_token = os.environ.get("ADMIN_API_KEY", "dara-admin-secret")

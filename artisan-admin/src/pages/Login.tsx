@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 
 export default function Login() {
   const navigate = useNavigate();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("dara");
   const [password, setPassword] = useState("");
   const [orgId, setOrgId] = useState("default");
   const [loading, setLoading] = useState(false);
@@ -69,7 +69,7 @@ export default function Login() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="w-full bg-surface-2 border border-border px-3 py-2 text-foreground focus:outline-none focus:border-primary"
-              placeholder="admin"
+              placeholder="dara"
               required
             />
           </label>

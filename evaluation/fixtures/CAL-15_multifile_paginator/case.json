@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-15",
+  "language": "python",
+  "error_class": "ZeroDivisionError",
+  "message": "ZeroDivisionError: division by zero in src/pagination.py count_pages called from src/listing.py",
+  "stack_trace": "File \"src/listing.py\", line 6, in page_meta\n    return {\"total\": total, \"pages\": count_pages(total, size)}\nFile \"src/pagination.py\", line 6, in count_pages\n    return (total + page_size - 1) // page_size\nZeroDivisionError: integer division or modulo by zero",
+  "file_path": "src/pagination.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "multi_file"
+}

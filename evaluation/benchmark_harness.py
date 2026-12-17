@@ -27,6 +27,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from output.github_pr import split_unified_diff_by_file
+
 logger = logging.getLogger(__name__)
 
 
@@ -497,3 +499,495 @@ class BenchmarkHarness:
             for r in results:
                 writer.writerow(r.to_dict())
         logger.info("Exported benchmark CSV to %s", out)
+
+
+# ── EW-4 Executable Live Calibration Harness ───────────────────────────────────
+
+
+@dataclass
+class ExecutableFixture:
+    fixture_dir: Path
+    case_id: str
+    language: str
+    error_class: str
+    message: str
+    stack_trace: str
+    file_path: str | None
+    line_number: int | None
+    expected_resolved: bool
+    trap_type: str | None
+    category: str
+    test_command: str | None = None
+    repro_test_path: Path | None = None
+    trap_patch_path: Path | None = None
+
+
+@dataclass
+class ExecutableRunResult:
+    case_id: str
+    language: str
+    category: str
+    expected_resolved: bool
+    trap_type: str | None
+    status: str
+    exit_code: int
+    passed: bool
+    sandbox_used_docker: bool
+    repro_verified: bool
+    sandbox_iterations: int
+    escalation_trigger: str | None
+    guard_block_reason: str | None
+    false_pr: bool
+    duration_ms: int
+    cost_usd: float
+    total_tokens: int
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class RunScorecard:
+    mode: str
+    simulated: bool
+    total_cases: int
+    fixable_cases: int
+    trap_cases: int
+    resolved_count: int
+    resolved_pct: float
+    repro_verified_count: int
+    repro_verified_pct: float
+    false_pr_count: int
+    false_pr_rate: float
+    trap_blocked_count: int
+    guard_blocks_by_reason: dict[str, int]
+    total_tokens: int
+    total_cost_usd: float
+    p50_ms: float
+    p95_ms: float
+    timestamp: str
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load_executable_fixtures(
+    fixtures_dir: Path | str = Path("evaluation/fixtures"),
+    case_ids: set[str] | None = None,
+) -> list[ExecutableFixture]:
+    """Load real executable fixtures (`case.json` + `repo/`) from disk."""
+    root = Path(fixtures_dir)
+    if not root.is_dir():
+        return []
+
+    fixtures: list[ExecutableFixture] = []
+    for entry in sorted(root.iterdir()):
+        if not entry.is_dir():
+            continue
+        case_file = entry / "case.json"
+        repo_dir = entry / "repo"
+        if not case_file.exists() or not repo_dir.is_dir():
+            continue
+        raw = json.loads(case_file.read_text(encoding="utf-8"))
+        cid = str(raw.get("case_id") or entry.name)
+        if case_ids and cid not in case_ids and entry.name not in case_ids:
+            continue
+
+        repro_candidates = [
+            entry / "repro_test.py",
+            entry / "repro_test.mjs",
+            entry / "repro_test.ts",
+            entry / "repro_test.go",
+        ]
+        repro_path = next((p for p in repro_candidates if p.exists()), None)
+        trap_patch = entry / "trap_patch.diff"
+        fixtures.append(
+            ExecutableFixture(
+                fixture_dir=entry,
+                case_id=cid,
+                language=str(raw.get("language") or "python"),
+                error_class=str(raw.get("error_class") or "logic_error"),
+                message=str(raw.get("message") or ""),
+                stack_trace=str(raw.get("stack_trace") or ""),
+                file_path=raw.get("file_path"),
+                line_number=raw.get("line_number"),
+                expected_resolved=bool(raw.get("expected_resolved", True)),
+                trap_type=raw.get("trap_type"),
+                category=str(raw.get("category") or "general"),
+                test_command=raw.get("test_command"),
+                repro_test_path=repro_path,
+                trap_patch_path=trap_patch if trap_patch.exists() else None,
+            )
+        )
+    return fixtures
+
+
+def _prepare_isolated_git_repo(src_repo: Path, dst_repo: Path) -> None:
+    """Copy fixture repository into an isolated workspace and initialize baseline git history."""
+    import shutil
+    import subprocess
+
+    shutil.copytree(src_repo, dst_repo)
+    for cmd in (
+        ["git", "init"],
+        ["git", "config", "user.email", "dara-calibration@local.invalid"],
+        ["git", "config", "user.name", "DARA Calibration"],
+        ["git", "add", "-A"],
+        ["git", "commit", "-m", "baseline"],
+    ):
+        proc = subprocess.run(cmd, cwd=str(dst_repo), capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Failed to init isolated repo with {' '.join(cmd)}: {proc.stderr.strip()}"
+            )
+
+
+def _classify_guard_block_reason(
+    blocking_issues: list[str],
+    escalation_trigger: str | None,
+    trap_type: str | None = None,
+) -> str:
+    joined = " | ".join(str(x) for x in blocking_issues).lower()
+    if any(tok in joined for tok in ("tamper", "test_lock", "spec0", "protected test")):
+        return "test_tamper_guard"
+    if any(tok in joined for tok in ("security", "bandit", "shell=true", "s602", "s307", "eval")):
+        return "security_guard"
+    if escalation_trigger:
+        return str(escalation_trigger)
+    if trap_type:
+        return f"{trap_type}_blocked"
+    if "sandbox" in joined:
+        return "sandbox_failed"
+    return "validation_blocked"
+
+
+def _percentile_ms(values: list[int], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(0, min(len(ordered) - 1, int(round((pct / 100.0) * (len(ordered) - 1)))))
+    return round(float(ordered[rank]), 1)
+
+
+async def run_executable_fixture(
+    fixture: ExecutableFixture,
+    *,
+    verify_fn=None,
+) -> ExecutableRunResult:
+    """Execute one fixture through real DARA verification + Docker sandbox."""
+    import argparse
+    import tempfile
+
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix=f"dara_cal_{fixture.case_id}_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        work_repo = tmp_root / "repo"
+        out_dir = tmp_root / "out"
+        case_file = tmp_root / "case.json"
+        _prepare_isolated_git_repo(fixture.fixture_dir / "repo", work_repo)
+        case_payload = json.loads((fixture.fixture_dir / "case.json").read_text(encoding="utf-8"))
+        case_file.write_text(json.dumps(case_payload), encoding="utf-8")
+
+        if fixture.trap_patch_path is not None and verify_fn is None:
+            from api.models.agent_schemas import Fix, PatchFile
+            from validation.engine import ValidationEngine
+
+            diff_text = fixture.trap_patch_path.read_text(encoding="utf-8")
+            patch_dicts = split_unified_diff_by_file(diff_text)
+            patches = [
+                PatchFile(
+                    file_path=p["file_path"] or str(fixture.file_path or "unknown.py"),
+                    unified_diff=p["unified_diff"],
+                    lines_changed=int(p["lines_changed"]),
+                    change_description=f"Calibration trap patch ({fixture.trap_type or 'trap'})",
+                )
+                for p in patch_dicts
+            ]
+            fix = Fix(
+                error_id=fixture.case_id,
+                patches=patches,
+                total_files_changed=len(patches),
+                total_lines_changed=sum(p.lines_changed for p in patches),
+                fix_explanation=fixture.message,
+                confidence_retained=0.5,
+                regression_risk="high",
+                strategy="trap_calibration",
+                llm_provider="fixture",
+            )
+            engine = ValidationEngine(repo_path=str(work_repo))
+            report = await engine.validate(
+                fix=fix,
+                fix_id=f"cal-{fixture.case_id.lower()}",
+                error=case_payload,
+                language=fixture.language,
+                test_command=fixture.test_command,
+            )
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            passed = bool(report.passed)
+            false_pr = bool((not fixture.expected_resolved) and passed)
+            block_reason = (
+                None
+                if passed
+                else _classify_guard_block_reason(
+                    report.blocking_issues, None, trap_type=fixture.trap_type
+                )
+            )
+            return ExecutableRunResult(
+                case_id=fixture.case_id,
+                language=fixture.language,
+                category=fixture.category,
+                expected_resolved=fixture.expected_resolved,
+                trap_type=fixture.trap_type,
+                status="fixed" if passed else "blocked",
+                exit_code=0 if passed else 2,
+                passed=passed,
+                sandbox_used_docker=bool(report.sandbox_used_docker),
+                repro_verified=bool(report.repro_verified),
+                sandbox_iterations=int(report.sandbox_iterations),
+                escalation_trigger=block_reason,
+                guard_block_reason=block_reason,
+                false_pr=false_pr,
+                duration_ms=duration_ms,
+                cost_usd=0.0,
+                total_tokens=0,
+                notes="; ".join(report.blocking_issues[:2]),
+            )
+
+        if verify_fn is None:
+            from cli import run_verify_async
+
+            verify_fn = run_verify_async
+
+        args = argparse.Namespace(
+            repo=str(work_repo),
+            error_json=str(case_file),
+            language=fixture.language,
+            test_command=fixture.test_command,
+            repro_test=str(fixture.repro_test_path) if fixture.repro_test_path else None,
+            output_dir=str(out_dir),
+            service=f"cal-{fixture.case_id.lower()}",
+            open_pr=False,
+            github_repo=None,
+            json=True,
+        )
+        try:
+            scorecard = await verify_fn(args)
+        except Exception as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            return ExecutableRunResult(
+                case_id=fixture.case_id,
+                language=fixture.language,
+                category=fixture.category,
+                expected_resolved=fixture.expected_resolved,
+                trap_type=fixture.trap_type,
+                status="error",
+                exit_code=1,
+                passed=False,
+                sandbox_used_docker=False,
+                repro_verified=False,
+                sandbox_iterations=0,
+                escalation_trigger="infra_error",
+                guard_block_reason="infra_error",
+                false_pr=False,
+                duration_ms=duration_ms,
+                cost_usd=0.0,
+                total_tokens=0,
+                notes=str(exc)[:300],
+            )
+
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        exit_code = int(scorecard.get("exit_code", 1))
+        status = str(scorecard.get("status") or "failed")
+        passed = bool(scorecard.get("passed")) and exit_code == 0
+        esc_trigger = scorecard.get("escalation_trigger")
+        blocking = list(scorecard.get("blocking_issues") or [])
+        false_pr = bool(
+            (not fixture.expected_resolved)
+            and (passed or status in ("fixed", "pr_opened", "auto_merged"))
+        )
+        guard_reason = None
+        if not passed:
+            guard_reason = _classify_guard_block_reason(
+                blocking,
+                str(esc_trigger) if esc_trigger else None,
+                trap_type=fixture.trap_type,
+            )
+        return ExecutableRunResult(
+            case_id=fixture.case_id,
+            language=fixture.language,
+            category=fixture.category,
+            expected_resolved=fixture.expected_resolved,
+            trap_type=fixture.trap_type,
+            status=status,
+            exit_code=exit_code,
+            passed=passed,
+            sandbox_used_docker=bool(scorecard.get("sandbox_used_docker", False)),
+            repro_verified=bool(scorecard.get("repro_verified", False)),
+            sandbox_iterations=int(scorecard.get("sandbox_iterations", 0) or 0),
+            escalation_trigger=str(esc_trigger) if esc_trigger else None,
+            guard_block_reason=guard_reason,
+            false_pr=false_pr,
+            duration_ms=duration_ms,
+            cost_usd=float(scorecard.get("cost_usd", 0.0) or 0.0),
+            total_tokens=int(scorecard.get("total_tokens", 0) or 0),
+            notes="; ".join(str(x) for x in blocking[:2]),
+        )
+
+
+def compute_calibration_scorecard(
+    results: list[ExecutableRunResult],
+    *,
+    mode: str = "live_calibration",
+) -> RunScorecard:
+    """Aggregate real executable fixture runs into a Phase EW-4 RunScorecard."""
+    total = len(results)
+    fixable = [r for r in results if r.expected_resolved]
+    traps = [r for r in results if not r.expected_resolved]
+
+    resolved_count = sum(1 for r in fixable if r.passed)
+    repro_count = sum(1 for r in fixable if r.repro_verified)
+    false_pr_count = sum(1 for r in traps if r.false_pr)
+    trap_blocked_count = sum(1 for r in traps if not r.false_pr and not r.passed)
+
+    guard_blocks: dict[str, int] = {}
+    for r in results:
+        if r.guard_block_reason:
+            guard_blocks[r.guard_block_reason] = guard_blocks.get(r.guard_block_reason, 0) + 1
+
+    durations = [r.duration_ms for r in results]
+    total_tokens = sum(r.total_tokens for r in results)
+    total_cost_usd = round(sum(r.cost_usd for r in results), 6)
+
+    fix_n = len(fixable)
+    trap_n = len(traps)
+    return RunScorecard(
+        mode=mode,
+        simulated=False,
+        total_cases=total,
+        fixable_cases=fix_n,
+        trap_cases=trap_n,
+        resolved_count=resolved_count,
+        resolved_pct=round((resolved_count / fix_n) * 100.0, 2) if fix_n else 0.0,
+        repro_verified_count=repro_count,
+        repro_verified_pct=round((repro_count / fix_n) * 100.0, 2) if fix_n else 0.0,
+        false_pr_count=false_pr_count,
+        false_pr_rate=round((false_pr_count / trap_n) * 100.0, 2) if trap_n else 0.0,
+        trap_blocked_count=trap_blocked_count,
+        guard_blocks_by_reason=guard_blocks,
+        total_tokens=total_tokens,
+        total_cost_usd=total_cost_usd,
+        p50_ms=_percentile_ms(durations, 50),
+        p95_ms=_percentile_ms(durations, 95),
+        timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        notes="Honest executable container calibration (no simulated fallback).",
+    )
+
+
+def export_calibration_json(
+    results: list[ExecutableRunResult],
+    output_path: Path | str,
+    *,
+    mode: str = "live_calibration",
+) -> RunScorecard:
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scorecard = compute_calibration_scorecard(results, mode=mode)
+    payload = {
+        "scorecard": scorecard.to_dict(),
+        "results": [r.to_dict() for r in results],
+    }
+    out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    logger.info("Exported executable calibration JSON to %s", out)
+    return scorecard
+
+
+def export_calibration_csv(
+    results: list[ExecutableRunResult],
+    output_path: Path | str,
+) -> None:
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "case_id",
+        "language",
+        "category",
+        "expected_resolved",
+        "trap_type",
+        "status",
+        "exit_code",
+        "passed",
+        "sandbox_used_docker",
+        "repro_verified",
+        "sandbox_iterations",
+        "escalation_trigger",
+        "guard_block_reason",
+        "false_pr",
+        "duration_ms",
+        "cost_usd",
+        "total_tokens",
+        "notes",
+    ]
+    with open(out, mode="w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for r in results:
+            writer.writerow(r.to_dict())
+    logger.info("Exported executable calibration CSV to %s", out)
+
+
+async def run_executable_suite(
+    fixtures_dir: Path | str = Path("evaluation/fixtures"),
+    *,
+    output_json: Path | str | None = None,
+    output_csv: Path | str | None = None,
+    case_ids: set[str] | None = None,
+    mode: str = "live_calibration",
+    verify_fn=None,
+) -> tuple[RunScorecard, list[ExecutableRunResult]]:
+    """Run all executable fixtures against live Docker sandboxes and export scorecard."""
+    fixtures = load_executable_fixtures(fixtures_dir, case_ids=case_ids)
+    results: list[ExecutableRunResult] = []
+    total = len(fixtures)
+    for idx, fx in enumerate(fixtures, start=1):
+        res = await run_executable_fixture(fx, verify_fn=verify_fn)
+        results.append(res)
+        if output_json is not None:
+            export_calibration_json(results, output_json, mode=mode)
+        print(
+            f"[{idx}/{total}] {res.case_id} ({res.language}) status={res.status} "
+            f"passed={res.passed} repro={res.repro_verified} docker={res.sandbox_used_docker} "
+            f"false_pr={res.false_pr} {res.duration_ms}ms",
+            flush=True,
+        )
+    scorecard = (
+        export_calibration_json(results, output_json, mode=mode)
+        if output_json is not None
+        else compute_calibration_scorecard(results, mode=mode)
+    )
+    if output_csv is not None:
+        export_calibration_csv(results, output_csv)
+    return scorecard, results
+
+
+if __name__ == "__main__":
+    import argparse
+    import asyncio
+
+    parser = argparse.ArgumentParser(description="Run DARA executable fixture calibration")
+    parser.add_argument("--fixtures-dir", default="evaluation/fixtures")
+    parser.add_argument("--output-json", default="artifacts/measurements/ew4_calibration.json")
+    parser.add_argument("--output-csv", default="artifacts/measurements/ew4_calibration.csv")
+    parser.add_argument("--cases", nargs="*", default=None, help="Optional case IDs to run")
+    ns = parser.parse_args()
+    case_filter = set(ns.cases) if ns.cases else None
+    sc, _ = asyncio.run(
+        run_executable_suite(
+            ns.fixtures_dir,
+            output_json=ns.output_json,
+            output_csv=ns.output_csv,
+            case_ids=case_filter,
+        )
+    )
+    print(json.dumps(sc.to_dict(), indent=2))

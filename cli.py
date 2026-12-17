@@ -518,6 +518,7 @@ def _write_verify_artifacts(
     language: str,
     duration_s: float,
     cost_usd: float,
+    total_tokens: int = 0,
     peak_rss_mib: float,
     exit_code: int,
 ) -> dict[str, Any]:
@@ -612,6 +613,7 @@ def _write_verify_artifacts(
         "diff_sha256": _compute_diff_sha256(patches_dicts) if patches_dicts else "",
         "duration_s": round(duration_s, 2),
         "cost_usd": round(cost_usd, 6),
+        "total_tokens": int(total_tokens),
         "peak_rss_mib": peak_rss_mib,
         "pr_url": result.pr_url,
         "blocking_issues": list(val.blocking_issues[:10]) if val else [],
@@ -706,6 +708,12 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
         for sample in mf.samples
         if sample.name == "dara_pipeline_cost_usd_total"
     )
+    tokens_start = sum(
+        int(sample.value)
+        for mf in metrics.llm_tokens_total.collect()
+        for sample in mf.samples
+        if sample.name == "dara_llm_tokens_total"
+    )
     result = await orch.run(error_id)
     duration_s = round(time.perf_counter() - t0, 2)
     cost_end = sum(
@@ -714,7 +722,14 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
         for sample in mf.samples
         if sample.name == "dara_pipeline_cost_usd_total"
     )
+    tokens_end = sum(
+        int(sample.value)
+        for mf in metrics.llm_tokens_total.collect()
+        for sample in mf.samples
+        if sample.name == "dara_llm_tokens_total"
+    )
     cost_usd = max(0.0, round(cost_end - cost_start, 6))
+    total_tokens = max(0, tokens_end - tokens_start)
     peak_rss = _get_peak_rss_mib()
     exit_code = _classify_verify_exit_code(result)
 
@@ -729,6 +744,7 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
         language=language,
         duration_s=duration_s,
         cost_usd=cost_usd,
+        total_tokens=total_tokens,
         peak_rss_mib=peak_rss,
         exit_code=exit_code,
     )

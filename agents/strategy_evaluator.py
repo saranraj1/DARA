@@ -639,7 +639,7 @@ class StrategyEvaluator:
                     e.message,
                     e.file_path,
                     e.stack_trace,
-                    f.fix_explanation AS erroring_code
+                    COALESCE(NULLIF(f.patch_content, ''), e.stack_trace) AS erroring_code
                 FROM errors e
                 JOIN fixes f ON f.error_id = e.id
                 WHERE e.error_class = :ec

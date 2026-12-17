@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-13",
+  "language": "python",
+  "error_class": "logic_error",
+  "message": "ValueError: range() arg 3 must not be zero in async_sum_batches when batch_size <= 0",
+  "stack_trace": "File \"src/async_jobs.py\", line 10, in async_sum_batches\n    for i in range(0, len(items), batch_size):\nValueError: range() arg 3 must not be zero",
+  "file_path": "src/async_jobs.py",
+  "line_number": 10,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "async_edge"
+}

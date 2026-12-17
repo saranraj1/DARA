@@ -14,19 +14,39 @@ import { NewRowsBanner } from "@/components/NewRowsBanner";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { beepCritical } from "@/lib/sound";
 import { api, isDemoMode, type AdminErrorItem } from "@/lib/api";
+import { VerificationTelemetryPanel } from "@/components/VerificationTelemetryDrawer";
 import { toast } from "sonner";
 
-const STATUSES = ["all", "pending", "analyzing", "fixed", "escalated", "ignored"];
+const STATUSES = [
+  "all",
+  "pending",
+  "analyzing",
+  "fixing",
+  "validating",
+  "fixed",
+  "failed",
+  "escalated",
+  "ignored",
+];
 const SEVERITIES = ["all", "critical", "high", "medium", "low"];
 const SSE_ERROR_EVENTS = ["error.new", "error.analyzing", "pipeline.stage", "fix.new"];
 
 function mapBackendError(raw: AdminErrorItem): ErrorRow {
   const severity: ErrorRow["severity"] =
     raw.severity === "critical" || raw.severity === "high" || raw.severity === "low" ? raw.severity : "medium";
-  const status: ErrorRow["status"] =
-    raw.status === "analyzing" || raw.status === "fixed" || raw.status === "escalated" || raw.status === "ignored"
-      ? raw.status
-      : "pending";
+  const validStatuses = new Set([
+    "pending",
+    "analyzing",
+    "fixing",
+    "validating",
+    "fixed",
+    "failed",
+    "escalated",
+    "ignored",
+  ]);
+  const status: ErrorRow["status"] = validStatuses.has(raw.status)
+    ? (raw.status as ErrorRow["status"])
+    : "pending";
   const svc = raw.service || "unknown-service";
   return {
     id: raw.id,
@@ -37,10 +57,16 @@ function mapBackendError(raw: AdminErrorItem): ErrorRow {
     repo: svc,
     commit: raw.commit_sha || "HEAD",
     pipeline_run_id: raw.branch || "-",
-    github_run_url: "#",
+    github_run_url: raw.pr_url || "#",
     severity,
     status,
     created_at: raw.created_at,
+    sandbox_used_docker: raw.sandbox_used_docker,
+    repro_verified: raw.repro_verified,
+    sandbox_iterations: raw.sandbox_iterations,
+    guard_findings: raw.guard_findings,
+    stage_durations: raw.stage_durations,
+    pr_url: raw.pr_url || undefined,
   };
 }
 
@@ -106,6 +132,17 @@ export default function Errors() {
         next.delete(errorId);
         return next;
       });
+    }
+  };
+
+  const openDetail = async (row: ErrorRow) => {
+    setOpen(row);
+    if (demo || row.id.startsWith("err_")) return;
+    try {
+      const detail = await api.errorDetail(row.id);
+      setOpen(mapBackendError(detail));
+    } catch {
+      // keep list row snapshot when detail endpoint fails
     }
   };
 
@@ -213,9 +250,9 @@ export default function Errors() {
                 {slice.map((e) => {
                   const fresh = tail.freshIds.has(e.id);
                   const isBusy = analyzingIds.has(e.id);
-                  const canAnalyse = e.status === "pending" || e.status === "escalated" || e.status === "ignored";
+                  const canAnalyse = e.status === "pending" || e.status === "failed";
                   return (
-                    <tr key={e.id} onClick={() => setOpen(e)} className={`border-b border-border/50 hover:bg-surface-2 cursor-pointer transition-colors ${fresh ? "row-fresh" : ""}`}>
+                    <tr key={e.id} onClick={() => void openDetail(e)} className={`border-b border-border/50 hover:bg-surface-2 cursor-pointer transition-colors ${fresh ? "row-fresh" : ""}`}>
                       <td className="px-4 py-2 text-signal-info">{fresh && <span className="text-primary mr-1">●</span>}{e.error_class}</td>
                       <td className="px-4 py-2 text-foreground/90 max-w-md truncate">{e.message.slice(0, 80)}</td>
                       <td className="px-4 py-2 text-muted-foreground">{e.service}</td>
@@ -291,6 +328,10 @@ function ErrorDetail({ e, busy, onAnalyse }: { e: ErrorRow; busy: boolean; onAna
         <Field label="commit"><span className="text-primary">{e.commit}</span></Field>
         <Field label="branch">{e.pipeline_run_id}</Field>
         <Field label="ingested">{ts(e.created_at)}</Field>
+        <div>
+          <div className="label-mono mb-2">verification & telemetry</div>
+          <VerificationTelemetryPanel telemetry={e} />
+        </div>
         <div>
           <div className="label-mono mb-1.5">stack trace</div>
           <pre className="bg-surface-1 border border-border p-3 text-[11px] leading-relaxed text-foreground/90 overflow-x-auto whitespace-pre">{e.stack || "// no stack trace recorded"}</pre>

@@ -384,15 +384,21 @@ class Orchestrator:
         repair_mode: str,
     ) -> PipelineResult:
 
+        stage_durations: dict[str, int] = {}
+
         # ── Stage 3: Build context ─────────────────────────────────────────
+        _st = time.perf_counter()
         bundle = await self._builder.build(error)
+        stage_durations["context_ms"] = int((time.perf_counter() - _st) * 1000)
         result.stage_reached = "analyzing"
         result.stages_completed.append("context")
         await self._set_state(error_id, "analyzing")
         logger.info("Context: %s", bundle.summary())
 
         # ── Stage 4: DebuggerAgent ─────────────────────────────────────────
+        _st = time.perf_counter()
         root_cause = await self._debugger.analyze(bundle, error)
+        stage_durations["debug_ms"] = int((time.perf_counter() - _st) * 1000)
         result.root_cause = root_cause
         result.stage_reached = "analyzing"
         result.stages_completed.append("debugging")
@@ -423,7 +429,9 @@ class Orchestrator:
             return result
 
         # ── Stage 6: FixerAgent ────────────────────────────────────────────────
+        _st = time.perf_counter()
         fix = await self._fixer.generate(root_cause, bundle, error)
+        stage_durations["fix_ms"] = int((time.perf_counter() - _st) * 1000)
         result.fix = fix
         result.stage_reached = "fixing"
         result.stages_completed.append("fixing")
@@ -431,7 +439,9 @@ class Orchestrator:
         metrics.fixes_generated.labels(strategy=fix.strategy or "unknown").inc()
 
         # ── Stage 6b: Blast Radius Analysis ───────────────────────────────────
+        _st = time.perf_counter()
         blast_report = await self._blast.analyze(fix, service_name=error.get("service", ""))
+        stage_durations["blast_ms"] = int((time.perf_counter() - _st) * 1000)
         bundle.blast_radius = blast_report
         result.blast_risk = blast_report.risk_level
         result.blast_downstream_count = blast_report.downstream_count
@@ -469,6 +479,7 @@ class Orchestrator:
         )
         repo_language = (policy or {}).get("language", "python")
         repo_test_cmd = (policy or {}).get("test_command")
+        _st = time.perf_counter()
         validation = await self._validator.validate(
             fix=fix,
             fix_id=tmp_fix_id,
@@ -478,6 +489,7 @@ class Orchestrator:
             language=repo_language,
             test_command=repo_test_cmd,
         )
+        stage_durations["validation_ms"] = int((time.perf_counter() - _st) * 1000)
         result.validation = validation
         result.sandbox_iterations = validation.sandbox_iterations
         result.stage_reached = "validating"
@@ -502,12 +514,14 @@ class Orchestrator:
             result.fix = fix
 
         # ── Stage 8: ReviewerAgent + Security retry loop ───────────────────
+        _st = time.perf_counter()
         fix, review, security_retries = await self._review_with_security_retry(
             fix=fix,
             root_cause=root_cause,
             error=error,
             bundle=bundle,
         )
+        stage_durations["review_ms"] = int((time.perf_counter() - _st) * 1000)
         result.review = review
         result.security_retries = security_retries
         result.stage_reached = "reviewing"
@@ -603,13 +617,31 @@ class Orchestrator:
             and repro_ok
         )
 
-        test_dict = (
+        raw_test_dict = (
             validation.test_results.as_dict()
             if hasattr(validation.test_results, "as_dict")
             else (validation.as_dict().get("tests", {}) if hasattr(validation, "as_dict") else {})
         )
+        test_dict = dict(raw_test_dict) if isinstance(raw_test_dict, dict) else {}
+        stage_durations["total_ms"] = int(
+            max(0.0, (time.perf_counter() - getattr(self, "_run_t0", time.perf_counter())) * 1000)
+        )
+        test_dict["sandbox"] = {
+            "passed": bool(getattr(validation, "sandbox_passed", False)),
+            "iterations": int(getattr(validation, "sandbox_iterations", 0) or 0),
+            "used_docker": bool(getattr(validation, "sandbox_used_docker", False)),
+            "repro_verified": bool(getattr(validation, "repro_verified", False)),
+            "failure_log": (getattr(validation, "sandbox_failure_log", "") or "")[:500],
+        }
+        test_dict["stage_durations"] = stage_durations
+        sa_obj = getattr(validation, "static_analysis", None)
+        sa_findings = list(getattr(sa_obj, "findings", []) or []) if sa_obj else []
+        spec_guard_findings = [
+            f for f in sa_findings if str(f.get("code", "")).startswith(("SPEC", "S", "E9"))
+        ][:10]
         semgrep_dict = {
             "findings": result.security_findings,
+            "guard_findings": spec_guard_findings,
             "security_retries": security_retries,
         }
         try:
@@ -665,6 +697,9 @@ class Orchestrator:
             "llm_provider": getattr(fix, "llm_provider", "unknown"),
             "duration_s": duration_s,
             "cost_usd": cost_usd,
+            "stage_durations": stage_durations,
+            "sandbox_iterations": int(getattr(validation, "sandbox_iterations", 0) or 0),
+            "guard_findings": spec_guard_findings,
         }
 
         result.verification_summary = verification_summary

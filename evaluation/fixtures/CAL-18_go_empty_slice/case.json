@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-18",
+  "language": "go",
+  "error_class": "index_out_of_range",
+  "message": "panic: runtime error: index out of range [0] with length 0 in FirstPositive",
+  "stack_trace": "panic: runtime error: index out of range [0] with length 0\npkg/mathutil/avg.go:6 FirstPositive",
+  "file_path": "pkg/mathutil/avg.go",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "polyglot_go"
+}

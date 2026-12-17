@@ -272,13 +272,28 @@ def strategy_monitor_scan(self) -> dict:
 
 
 async def _run_strategy_monitor() -> dict:
+    from agents.strategy_generator import StrategyGenerator
     from agents.strategy_monitor import StrategyMonitor
 
     monitor = StrategyMonitor()
     failing = await monitor.scan()
-    logger.info("strategy_monitor_scan: flagged=%d classes", len(failing))
+    generator = StrategyGenerator()
+    refreshed = 0
+    for fc in failing:
+        await monitor.flag_for_refresh(fc)
+        try:
+            await generator.generate_variants(fc.error_class, fc)
+            refreshed += 1
+        except Exception as gen_exc:
+            logger.warning(
+                "strategy_monitor_scan: variant generation failed for %s: %s",
+                fc.error_class,
+                gen_exc,
+            )
+    logger.info("strategy_monitor_scan: flagged=%d refreshed=%d classes", len(failing), refreshed)
     return {
         "flagged": len(failing),
+        "refreshed": refreshed,
         "classes": [f.error_class for f in failing],
     }
 

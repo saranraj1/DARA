@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-09",
+  "language": "python",
+  "error_class": "ZeroDivisionError",
+  "message": "ZeroDivisionError: division by zero in mean_latency on empty sample list",
+  "stack_trace": "File \"src/telemetry.py\", line 6, in mean_latency\n    return round(sum(samples_ms) / len(samples_ms), 2)\nZeroDivisionError: division by zero",
+  "file_path": "src/telemetry.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "zero_division"
+}

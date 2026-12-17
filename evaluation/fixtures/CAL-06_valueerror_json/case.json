@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-06",
+  "language": "python",
+  "error_class": "logic_error",
+  "message": "json.decoder.JSONDecodeError (ValueError) in parse_json_config on empty/invalid JSON",
+  "stack_trace": "File \"src/config_loader.py\", line 9, in parse_json_config\n    return json.loads(raw)\njson.decoder.JSONDecodeError: Expecting value",
+  "file_path": "src/config_loader.py",
+  "line_number": 9,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "value_error"
+}

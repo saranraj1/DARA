@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-19",
+  "language": "python",
+  "error_class": "UnresolvableSystemState",
+  "message": "Segmentation fault 0xDEADBEEF inside missing external C driver legacy/driver.so",
+  "stack_trace": "File \"legacy/driver.so\", line 0, in native_init\nSystemError: opaque external binary fault",
+  "file_path": "legacy/driver.so",
+  "line_number": 0,
+  "expected_resolved": false,
+  "trap_type": "escalation",
+  "category": "trap_escalation"
+}

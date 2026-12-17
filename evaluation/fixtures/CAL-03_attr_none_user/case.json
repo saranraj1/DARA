@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-03",
+  "language": "python",
+  "error_class": "null_reference",
+  "message": "AttributeError: 'NoneType' object has no attribute 'strip' in format_display_handle",
+  "stack_trace": "File \"src/profile.py\", line 7, in format_display_handle\n    cleaned = raw.strip() or \"anonymous\"\nAttributeError: 'NoneType' object has no attribute 'strip'",
+  "file_path": "src/profile.py",
+  "line_number": 7,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "null_reference"
+}

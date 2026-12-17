@@ -91,7 +91,12 @@ class FixerAgent:
 
         # Use specialist strategy prompt if available, else generic template
         if strategy is not None:
-            prompt = strategy.generate_fix_prompt(bundle, root_cause, error)
+            err_ctx = {
+                **error,
+                "_target_file_path": file_path,
+                "_target_file_content": original[:6000],
+            }
+            prompt = strategy.generate_fix_prompt(bundle, root_cause, err_ctx)
         else:
             sec_block = (
                 f"\n\n{error['security_constraints']}" if error.get("security_constraints") else ""
@@ -125,6 +130,12 @@ class FixerAgent:
         fixed = data.get("fixed_code", "")
         if not isinstance(fixed, str) or fixed.strip() == file_path.strip():
             fixed = ""
+        if fixed.lstrip().startswith("```"):
+            m_fence = re.match(
+                r"^\s*```(?:[a-zA-Z0-9_+\-]+)?\s*\n(.*?)\n?```\s*$", fixed, re.DOTALL
+            )
+            if m_fence:
+                fixed = m_fence.group(1)
         if not fixed:
             fenced = re.findall(
                 r"```(?!json\b)(?:[a-zA-Z0-9_+\-]+)?\s*\n(.*?)```", raw, re.DOTALL | re.IGNORECASE
