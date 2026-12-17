@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 _FIX_ID_RE = re.compile(r"\*\*Fix ID:\*\*\s*`([^`]+)`", re.IGNORECASE)
 # Regex to extract signature_hash stored in PR body (optional, best-effort)
 _SIG_HASH_RE = re.compile(r"\*\*Signature:\*\*\s*`([^`]+)`", re.IGNORECASE)
+# Regex to extract repair mode stored in PR Dossier (optional)
+_MODE_RE = re.compile(r"\*\*Repair Mode:\*\*\s*`([^`]+)`", re.IGNORECASE)
 
 
 @dataclass
@@ -45,6 +47,7 @@ class FeedbackResult:
     qdrant_updated: bool = False
     neo4j_updated: bool = False
     memory_updated: bool = False
+    postgres_updated: bool = False
     error: str = ""
 
 
@@ -75,6 +78,7 @@ class PRFeedbackProcessor:
         Mark solution in Qdrant as highly_reliable and increment Neo4j acceptance.
         """
         fix_id = _extract_fix_id(pr_body)
+        mode = _extract_repair_mode(pr_body)
         result = FeedbackResult(fix_id=fix_id or "", event_type="merged")
 
         if not fix_id:
@@ -85,6 +89,21 @@ class PRFeedbackProcessor:
 
         # 1. Load error_id from Postgres
         error_id, error_class, sig_hash = await self._load_fix_context(fix_id)
+
+        # 1b. Postgres: mark fix accepted and resolve error
+        if self._postgres and hasattr(self._postgres, "update_fix_outcome"):
+            try:
+                await self._postgres.update_fix_outcome(
+                    fix_id,
+                    "accepted",
+                    reviewer_notes=f"PR #{pr_number} merged by human reviewer",
+                    pr_number=pr_number,
+                )
+                if error_id and hasattr(self._postgres, "resolve_error"):
+                    await self._postgres.resolve_error(error_id)
+                result.postgres_updated = True
+            except Exception as exc:
+                logger.warning("PRFeedback: Postgres merge update failed: %s", exc)
 
         # 2. Qdrant: mark highly_reliable
         if error_id and self._qdrant:
@@ -124,6 +143,13 @@ class PRFeedbackProcessor:
             except Exception as exc:
                 logger.warning("PRFeedback: PatternMemory.record_success failed: %s", exc)
 
+        try:
+            from monitoring import metrics
+
+            metrics.pr_outcomes_total.labels(mode=mode, outcome="merged").inc()
+        except Exception:
+            pass
+
         return result
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -142,6 +168,7 @@ class PRFeedbackProcessor:
         Does NOT count as a hard rejection (outcome: needs_revision, not negative_example).
         """
         fix_id = _extract_fix_id(pr_body)
+        mode = _extract_repair_mode(pr_body)
         result = FeedbackResult(fix_id=fix_id or "", event_type="changes_requested")
 
         if not fix_id:
@@ -190,6 +217,13 @@ class PRFeedbackProcessor:
             except Exception as exc:
                 logger.warning("PRFeedback: PatternMemory.record_failure failed: %s", exc)
 
+        try:
+            from monitoring import metrics
+
+            metrics.pr_outcomes_total.labels(mode=mode, outcome="changes_requested").inc()
+        except Exception:
+            pass
+
         return result
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -202,6 +236,7 @@ class PRFeedbackProcessor:
         Mark as negative_example — suppresses this pattern in future retrieval.
         """
         fix_id = _extract_fix_id(pr_body)
+        mode = _extract_repair_mode(pr_body)
         result = FeedbackResult(fix_id=fix_id or "", event_type="closed")
 
         if not fix_id:
@@ -214,6 +249,19 @@ class PRFeedbackProcessor:
         )
 
         error_id, error_class, sig_hash = await self._load_fix_context(fix_id)
+
+        # 0. Postgres: mark fix rejected
+        if self._postgres and hasattr(self._postgres, "update_fix_outcome"):
+            try:
+                await self._postgres.update_fix_outcome(
+                    fix_id,
+                    "rejected",
+                    reviewer_notes=f"PR #{pr_number} closed without merge",
+                    pr_number=pr_number,
+                )
+                result.postgres_updated = True
+            except Exception as exc:
+                logger.warning("PRFeedback: Postgres close update failed: %s", exc)
 
         # 1. Qdrant: mark as negative_example with reliability_score = -1.0
         #    search_similar_errors() filters outcome="accepted"; negative_example is excluded
@@ -257,6 +305,13 @@ class PRFeedbackProcessor:
             except Exception as exc:
                 logger.warning("PRFeedback: PatternMemory rejection failed: %s", exc)
 
+        try:
+            from monitoring import metrics
+
+            metrics.pr_outcomes_total.labels(mode=mode, outcome="closed_rejected").inc()
+        except Exception:
+            pass
+
         return result
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -274,12 +329,18 @@ class PRFeedbackProcessor:
             import hashlib
 
             fix_row = None
-            if callable(getattr(type(self._postgres), "get_fix", None)):
-                fix_row = await self._postgres.get_fix(fix_id)
-            elif hasattr(self._postgres, "get_fix_by_id"):
-                fix_row = await self._postgres.get_fix_by_id(fix_id)
-            elif hasattr(self._postgres, "get_fix"):
-                fix_row = await self._postgres.get_fix(fix_id)
+            import inspect
+
+            for method_name in ("get_fix", "get_fix_by_id"):
+                fn = getattr(self._postgres, method_name, None)
+                if callable(fn):
+                    maybe = fn(fix_id)
+                    if inspect.isawaitable(maybe):
+                        fix_row = await maybe
+                        break
+                    if maybe is not None:
+                        fix_row = maybe
+                        break
             if not fix_row:
                 logger.debug("PRFeedback: fix_id=%s not found in DB", fix_id)
                 return None, None, None
@@ -309,3 +370,14 @@ def _extract_fix_id(pr_body: str) -> str | None:
         return None
     m = _FIX_ID_RE.search(pr_body)
     return m.group(1).strip() if m else None
+
+
+def _extract_repair_mode(pr_body: str) -> str:
+    """Extract repair mode (`draft_only` / `auto_merge`) from DARA PR Dossier."""
+    if pr_body:
+        m = _MODE_RE.search(pr_body)
+        if m:
+            raw = m.group(1).strip().lower()
+            if raw in ("draft_only", "auto_merge", "auto_pr"):
+                return raw
+    return "draft_only"

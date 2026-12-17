@@ -540,6 +540,10 @@ class SandboxRunner:
         settings = get_settings()
         resolved_image = docker_image or getattr(settings, "sandbox_image", "dara-sandbox:latest")
         timeout_sec = getattr(settings, "sandbox_timeout_seconds", 120)
+        if "golang" in resolved_image or resolved_image == getattr(
+            settings, "sandbox_go_image", ""
+        ):
+            timeout_sec = max(timeout_sec, 240)
         run_cmd = cmd or PYTEST_CMD
         host_bind, can_bind = self._resolve_host_bind_path(sandbox_dir)
 
@@ -766,10 +770,11 @@ class SandboxRunner:
     @staticmethod
     def _apply_diff_in_dir(sb_root: Path, target: Path, unified_diff: str) -> bool:
         """Apply a unified diff strictly via git apply or patch CLI (never append-to-EOF)."""
+        diff_text = unified_diff if unified_diff.endswith("\n") else unified_diff + "\n"
         if shutil.which("git"):
             proc = subprocess.run(
                 ["git", "apply", "--check", "-"],
-                input=unified_diff,
+                input=diff_text,
                 capture_output=True,
                 text=True,
                 cwd=str(sb_root),
@@ -778,7 +783,7 @@ class SandboxRunner:
             if proc.returncode == 0:
                 proc2 = subprocess.run(
                     ["git", "apply", "-"],
-                    input=unified_diff,
+                    input=diff_text,
                     capture_output=True,
                     text=True,
                     cwd=str(sb_root),
@@ -787,16 +792,15 @@ class SandboxRunner:
                 return proc2.returncode == 0
 
         if shutil.which("patch"):
-            original = target.read_text(encoding="utf-8", errors="replace")
             proc = subprocess.run(
-                ["patch", "-p1", "--output=-"],
-                input=original + "\n" + unified_diff,
+                ["patch", "-p1", "-N", "--batch"],
+                input=diff_text,
                 capture_output=True,
                 text=True,
+                cwd=str(sb_root),
                 timeout=10,
             )
             if proc.returncode == 0:
-                target.write_text(proc.stdout, encoding="utf-8")
                 return True
         return False
 

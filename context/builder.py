@@ -46,11 +46,14 @@ class ContextBundle:
 class ContextBuilder:
     def __init__(self, retriever: ContextRetriever, repo_path: str) -> None:
         self._retriever = retriever
+        self._repo_path = Path(repo_path).resolve()
         self._chunker = ASTChunker()
         self._git = GitAnalyzer(repo_path)
         self._settings = get_settings()
 
     async def build(self, error: dict) -> ContextBundle:
+        from patch.workspace_manager import safe_join
+
         eid = error.get("id", "")
         fp = error.get("file_path")
         ln = error.get("line_number")
@@ -66,13 +69,18 @@ class ContextBuilder:
             erroring_code=None,
             trace_id=error.get("trace_id"),
         )
-        if fp and Path(fp).exists():
-            chunks = self._chunker.chunk_file(fp, service=svc)
-            ec_chunk = self._find_chunk(chunks, ln)
-            if ec_chunk:
-                b.erroring_function = ec_chunk.display_name
-                b.erroring_code = ec_chunk.content
-                used += count_tokens(ec_chunk.content)
+        if fp:
+            try:
+                resolved_fp = safe_join(self._repo_path, fp)
+            except ValueError:
+                resolved_fp = None
+            if resolved_fp is not None and resolved_fp.exists():
+                chunks = self._chunker.chunk_file(str(resolved_fp), service=svc)
+                ec_chunk = self._find_chunk(chunks, ln)
+                if ec_chunk:
+                    b.erroring_function = ec_chunk.display_name
+                    b.erroring_code = ec_chunk.content
+                    used += count_tokens(ec_chunk.content)
         query = f"{ec}: {msg}"
         code_budget = min(budget - used, 3000)
         if self._settings.enable_semantic_retrieval and code_budget > 200:

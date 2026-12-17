@@ -139,6 +139,7 @@ app.include_router(admin.router, tags=["Admin"], dependencies=_auth_deps)
 app.include_router(events.router, prefix="/api/v1", tags=["Events"], dependencies=_auth_deps)
 # RLHF feedback webhook (GitHub PR lifecycle events, HMAC-verified)
 app.include_router(github_webhook_router, tags=["RLHF Feedback"])
+app.include_router(github_webhook_router, prefix="/api/v1", tags=["RLHF Feedback"])
 
 
 # ── Global exception handler ─────────────────────────────────

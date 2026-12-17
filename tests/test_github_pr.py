@@ -300,3 +300,193 @@ async def test_orchestrator_stage12_blocks_pr_when_validation_failed():
     assert res.status == "escalated"
     assert res.pr_url is None
     orch._github.create_pr.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_pr_proof_carrying_dossier_and_attached_repro_test():
+    with patch("output.github_pr.get_settings", return_value=_fake_settings()):
+        creator = GitHubPRCreator()
+
+    reqs: list[tuple[str, str, dict | None]] = []
+    orig_b64 = base64.b64encode(b"def get_val(d, k):\n    return d[k]\n").decode()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        reqs.append((request.method, request.url.path, body))
+        p = request.url.path
+        if p == "/repos/saranraj1/dara-sandbox-target" and request.method == "GET":
+            return httpx.Response(200, json={"default_branch": "main"})
+        if "/git/refs/heads/" in p and request.method == "GET":
+            return httpx.Response(200, json={"object": {"sha": "a" * 64}})
+        if "/git/commits/" in p and request.method == "GET":
+            return httpx.Response(200, json={"tree": {"sha": "b" * 64}})
+        if "/contents/" in p and request.method == "GET":
+            return httpx.Response(200, json={"content": orig_b64})
+        if p.endswith("/git/blobs") and request.method == "POST":
+            return httpx.Response(201, json={"sha": f"blob_{len(reqs)}"})
+        if p.endswith("/pulls") and request.method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "number": 7,
+                    "html_url": "https://github.com/saranraj1/dara-sandbox-target/pull/7",
+                    "draft": True,
+                },
+            )
+        return httpx.Response(201, json={"sha": "c" * 64})
+
+    transport = httpx.MockTransport(_handler)
+    real_async_client = httpx.AsyncClient
+    diff = (
+        "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
+        " def get_val(d, k):\n-    return d[k]\n+    return d.get(k)\n"
+    )
+    with patch(
+        "httpx.AsyncClient", side_effect=lambda **kw: real_async_client(transport=transport, **kw)
+    ):
+        out = await creator.create_pr(
+            repo_full_name="saranraj1/dara-sandbox-target",
+            fix_id="deadbeef-1111-2222-3333-444455556666",
+            error_class="KeyError",
+            patches=[{"file_path": "app.py", "unified_diff": diff}],
+            fix_explanation="Use dict.get to avoid KeyError",
+            draft=True,
+            verification_summary={
+                "commit_sha": "f" * 64,
+                "language": "python",
+                "sandbox_image": "dara-sandbox:latest",
+                "test_lock": "verified",
+                "used_docker": True,
+                "repro_verified": True,
+                "tests_passed": 4,
+                "test_count": 4,
+                "blast_risk": "low",
+                "llm_provider": "groq",
+                "duration_s": 12.34,
+                "cost_usd": 0.000125,
+            },
+            repro_test_code="def test_repro_keyerror():\n    assert True\n",
+            attach_repro_test=True,
+        )
+
+    assert out is not None and out["pr_number"] == 7
+    tree_req = next(b for m, u, b in reqs if m == "POST" and u.endswith("/git/trees"))
+    assert tree_req is not None
+    tree_paths = [item["path"] for item in tree_req["tree"]]
+    assert "app.py" in tree_paths
+    assert "tests/regressions/test_dara_deadbeef.py" in tree_paths
+
+    pr_payload = next(b for m, u, b in reqs if m == "POST" and u.endswith("/pulls"))
+    assert pr_payload is not None
+    for expected in (
+        f"**Base Commit SHA:** `{'f' * 64}`",
+        "**Patch Diff SHA-256:**",
+        "**Sandbox Image:** `dara-sandbox:latest`",
+        "**Immutable Test Lock:** `verified`",
+        "**Fail-to-Pass Verified:** `True`",
+        "**LLM Provider:** `groq`",
+        "**Pipeline Duration:** `12.34s`",
+        "**Attributed Cost:** `$0.000125`",
+        "**Attached Regression Test:** `tests/regressions/test_dara_deadbeef.py`",
+    ):
+        assert expected in pr_payload["body"]
+
+
+@pytest.mark.asyncio
+async def test_installation_token_rs256_jwt_exchange_and_distributed_pr(tmp_path):
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem_bytes = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pem_file = tmp_path / "test_app.pem"
+    pem_file.write_bytes(pem_bytes)
+    public_key = private_key.public_key()
+
+    captured_auth_headers: list[str] = []
+
+    def _token_handler(request: httpx.Request) -> httpx.Response:
+        captured_auth_headers.append(request.headers.get("Authorization", ""))
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "ghs_ephemeral_install_tok"})
+        return httpx.Response(404, json={"message": "unexpected"})
+
+    transport = httpx.MockTransport(_token_handler)
+    real_async_client = httpx.AsyncClient
+    fake_settings = _fake_settings(
+        github_pat="",
+        github_app_id="3400001",
+        github_installation_id="1244001",
+        resolved_pem_path=str(pem_file),
+    )
+
+    with (
+        patch("output.github_pr.get_settings", return_value=fake_settings),
+        patch(
+            "httpx.AsyncClient",
+            side_effect=lambda **kw: real_async_client(transport=transport, **kw),
+        ),
+    ):
+        creator = GitHubPRCreator()
+        tok = await creator._get_token()
+
+    assert tok == "ghs_ephemeral_install_tok"
+    assert len(captured_auth_headers) == 1
+    bearer_jwt = captured_auth_headers[0].removeprefix("Bearer ")
+    decoded = jwt.decode(bearer_jwt, public_key, algorithms=["RS256"])
+    assert decoded["iss"] == "3400001"
+
+    # Also test create_pr fail-closed guards (unsafe repo, missing token) + distributed cross-comments
+    assert await creator.create_pr("../bad", "id1", "ValueError", [], "x") is None
+    with patch(
+        "output.github_pr.get_settings",
+        return_value=_fake_settings(github_pat="", resolved_pem_path=""),
+    ):
+        creator_notok = GitHubPRCreator()
+        assert await creator_notok.create_pr("org/repo", "id1", "ValueError", [], "x") is None
+
+    cascade = SimpleNamespace(
+        trace_id="trace-12345678", root_error_class="TimeoutError", root_service="api"
+    )
+    with (
+        patch("output.github_pr.get_settings", return_value=_fake_settings()),
+        patch.object(
+            creator,
+            "create_pr",
+            AsyncMock(
+                side_effect=[
+                    {
+                        "pr_url": "https://github.com/org/a/pull/1",
+                        "pr_number": 1,
+                        "branch": "b1",
+                        "draft": True,
+                    },
+                    {
+                        "pr_url": "https://github.com/org/b/pull/2",
+                        "pr_number": 2,
+                        "branch": "b2",
+                        "draft": True,
+                    },
+                ]
+            ),
+        ),
+        patch(
+            "httpx.AsyncClient",
+            side_effect=lambda **kw: real_async_client(
+                transport=httpx.MockTransport(lambda _r: httpx.Response(201, json={"id": 99})), **kw
+            ),
+        ),
+    ):
+        prs = await creator.create_distributed_pr(
+            cascade,
+            {
+                "api": {"repo_full_name": "org/a", "patches": []},
+                "worker": {"repo_full_name": "org/b", "patches": []},
+            },
+        )
+    assert len(prs) == 2

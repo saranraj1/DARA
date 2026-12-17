@@ -123,14 +123,27 @@ class FixerAgent:
     ) -> PatchFile | None:
         data = self._extract_json(raw)
         fixed = data.get("fixed_code", "")
+        if not isinstance(fixed, str) or fixed.strip() == file_path.strip():
+            fixed = ""
         if not fixed:
-            m = re.search(r"```(?:python)?\n(.*?)```", raw, re.DOTALL)
-            fixed = m.group(1) if m else ""
-        if not fixed:
+            fenced = re.findall(
+                r"```(?!json\b)(?:[a-zA-Z0-9_+\-]+)?\s*\n(.*?)```", raw, re.DOTALL | re.IGNORECASE
+            )
+            candidates = [
+                blk
+                for blk in fenced
+                if blk.strip()
+                and blk.strip() != file_path.strip()
+                and not (len(blk.strip().splitlines()) == 1 and "/" in blk.strip())
+                and not (blk.lstrip().startswith("{") and '"fixed_code"' in blk)
+            ]
+            if candidates:
+                fixed = max(candidates, key=len)
+        if not fixed or (fixed.lstrip().startswith("{") and '"fixed_code"' in fixed):
             logger.warning("FixerAgent: no fixed_code for %s", file_path)
             return None
-        orig_lines = original.splitlines(keepends=True)
-        fixed_lines = fixed.splitlines(keepends=True)
+        orig_lines = original.splitlines()
+        fixed_lines = fixed.splitlines()
         diff = list(
             difflib.unified_diff(
                 orig_lines,
@@ -148,21 +161,32 @@ class FixerAgent:
         )
         return PatchFile(
             file_path=file_path,
-            unified_diff="\n".join(diff),
+            unified_diff="\n".join(diff) + "\n",
             lines_changed=changed,
             change_description=data.get("fix_explanation", root_cause.root_cause[:200]),
         )
 
     def _extract_json(self, text: str) -> dict:
-        text = re.sub(r"```(?:json)?", "", text).strip()
-        for pat in [r'\{"fixed_code".*\}', r"\{.*\}"]:
-            m = re.search(pat, text, re.DOTALL)
-            if m:
-                try:
-                    return json.loads(m.group())
-                except json.JSONDecodeError:
-                    pass
-        return {}
+        cleaned = re.sub(r"```(?:json)?", "", text or "").replace("```", "").strip()
+        decoder = json.JSONDecoder(strict=False)
+        candidates: list[dict] = []
+        idx = 0
+        while idx < len(cleaned):
+            brace = cleaned.find("{", idx)
+            if brace == -1:
+                break
+            try:
+                obj, end = decoder.raw_decode(cleaned, brace)
+                if isinstance(obj, dict):
+                    if obj.get("fixed_code"):
+                        return obj
+                    candidates.append(obj)
+                idx = end
+                continue
+            except json.JSONDecodeError:
+                pass
+            idx = brace + 1
+        return candidates[0] if candidates else {}
 
     def _risk(self, patches: list, rc: RootCauseResult) -> str:
         total = sum(p.lines_changed for p in patches)

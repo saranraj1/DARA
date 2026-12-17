@@ -45,6 +45,8 @@ async def ingest_error(
     """
     raw = payload.model_dump()
     raw["source"] = "direct"
+    if payload.repro_test_code:
+        raw["raw_payload"] = {"repro_test_code": payload.repro_test_code}
 
     normalized = _normalizer.normalize(raw, source="direct")
     classified = await _classifier.classify(normalized)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import re
 import shutil
@@ -26,6 +27,28 @@ def _validate_rel_path(fp: str) -> str:
     if not clean or ".." in clean.split("/") or any(c in clean for c in ("?", "#", "\x00")):
         raise ValueError(f"Unsafe patch file_path rejected: {fp!r}")
     return clean
+
+
+def _regression_test_path(fix_id: str, language: str = "python") -> str:
+    """Return deterministic regression test path inside the target repository."""
+    short = _sanitize_segment(fix_id[:8], 8)
+    lang = (language or "python").strip().lower()
+    if lang in ("node", "javascript", "js", "typescript", "ts"):
+        return f"tests/regressions/dara_{short}.test.mjs"
+    if lang in ("go", "golang"):
+        return f"regressions/dara_{short}_test.go"
+    return f"tests/regressions/test_dara_{short}.py"
+
+
+def _compute_diff_sha256(patches: list[dict]) -> str:
+    """Compute canonical SHA-256 digest across unified diffs or fixed payloads."""
+    h = hashlib.sha256()
+    for p in patches:
+        h.update((p.get("file_path") or "").encode("utf-8"))
+        h.update(b"\n")
+        h.update((p.get("unified_diff") or p.get("fixed_content") or "").encode("utf-8"))
+        h.update(b"\n---\n")
+    return h.hexdigest()
 
 
 class GitHubPRCreator:
@@ -108,6 +131,8 @@ class GitHubPRCreator:
         branch_name: str | None = None,
         draft: bool = True,
         verification_summary: dict | None = None,
+        repro_test_code: str | None = None,
+        attach_repro_test: bool = False,
     ) -> dict | None:
         if not _SAFE_REPO_RE.match(repo_full_name or "") or ".." in repo_full_name:
             logger.error("GitHubPR: unsafe repo_full_name rejected: %r", repo_full_name)
@@ -214,6 +239,38 @@ class GitHubPRCreator:
                 logger.error("GitHubPR: zero valid patched blobs — aborting empty PR")
                 return None
 
+            summary = verification_summary or {}
+            attached_repro_path: str | None = None
+            if (
+                attach_repro_test
+                and repro_test_code
+                and repro_test_code.strip()
+                and summary.get("repro_verified")
+            ):
+                repro_rel = _validate_rel_path(
+                    _regression_test_path(fix_id, str(summary.get("language", "python")))
+                )
+                repro_blob = await client.post(
+                    f"{base_url}/git/blobs",
+                    json={"content": repro_test_code, "encoding": "utf-8"},
+                )
+                if repro_blob.status_code in (200, 201):
+                    tree_items.append(
+                        {
+                            "path": repro_rel,
+                            "mode": "100644",
+                            "type": "blob",
+                            "sha": repro_blob.json()["sha"],
+                        }
+                    )
+                    attached_repro_path = repro_rel
+                else:
+                    logger.warning(
+                        "GitHubPR: repro test blob skipped (%s): %s",
+                        repro_rel,
+                        repro_blob.text[:150],
+                    )
+
             tree_resp = await client.post(
                 f"{base_url}/git/trees",
                 json={"base_tree": base_tree_sha, "tree": tree_items},
@@ -244,13 +301,46 @@ class GitHubPRCreator:
 
             dossier = ""
             if verification_summary:
-                dossier = (
-                    "\n### Verification Dossier\n"
-                    f"- **Sandbox Docker:** `{verification_summary.get('used_docker', False)}`\n"
-                    f"- **Fail-to-Pass Verified:** `{verification_summary.get('repro_verified', False)}`\n"
-                    f"- **Tests Passed:** `{verification_summary.get('tests_passed', 0)}/{verification_summary.get('test_count', 0)}`\n"
-                    f"- **Blast Radius Risk:** `{verification_summary.get('blast_risk', 'unknown')}`\n"
-                )
+                summary_sha = verification_summary.get("commit_sha") or base_sha
+                diff_sha = _compute_diff_sha256(patches[:5])
+                sandbox_img = verification_summary.get("sandbox_image", "dara-sandbox:latest")
+                test_lock = verification_summary.get("test_lock", "verified")
+                repro_flag = bool(verification_summary.get("repro_verified", False))
+                tests_passed = verification_summary.get("tests_passed", 0)
+                test_count = verification_summary.get("test_count", 0)
+                blast_risk = verification_summary.get("blast_risk", "unknown")
+                llm_provider = verification_summary.get("llm_provider", "unknown")
+                duration_s = verification_summary.get("duration_s")
+                cost_usd = verification_summary.get("cost_usd")
+                repair_mode_label = "draft_only" if draft else "auto_merge"
+
+                dossier_lines = [
+                    "",
+                    "### Verification Dossier",
+                    f"- **Repair Mode:** `{repair_mode_label}`",
+                    f"- **Base Commit SHA:** `{summary_sha}`",
+                    f"- **Patch Diff SHA-256:** `{diff_sha[:16]}`",
+                    f"- **Sandbox Image:** `{sandbox_img}` (Docker: `{verification_summary.get('used_docker', False)}`)",
+                    f"- **Immutable Test Lock:** `{test_lock}`",
+                    (
+                        f"- **Fail-to-Pass Verified:** `{repro_flag}`"
+                        + (
+                            " (pre-patch repro failed -> post-patch suite passed)"
+                            if repro_flag
+                            else ""
+                        )
+                    ),
+                    f"- **Tests Passed:** `{tests_passed}/{test_count}`",
+                    f"- **Blast Radius Risk:** `{blast_risk}`",
+                    f"- **LLM Provider:** `{llm_provider}`",
+                ]
+                if duration_s is not None:
+                    dossier_lines.append(f"- **Pipeline Duration:** `{float(duration_s):.2f}s`")
+                if cost_usd is not None:
+                    dossier_lines.append(f"- **Attributed Cost:** `${float(cost_usd):.6f}`")
+                if attached_repro_path:
+                    dossier_lines.append(f"- **Attached Regression Test:** `{attached_repro_path}`")
+                dossier = "\n".join(dossier_lines) + "\n"
 
             pr_body = (
                 f"## DARA Automated Fix\n\n"
@@ -298,6 +388,15 @@ class GitHubPRCreator:
             logger.info(
                 "GitHubPR: created PR #%s: %s", pr_data.get("number"), pr_data.get("html_url")
             )
+            try:
+                from monitoring import metrics
+
+                metrics.pr_outcomes_total.labels(
+                    mode="draft_only" if draft else "auto_merge",
+                    outcome="opened",
+                ).inc()
+            except Exception:
+                pass
             return {
                 "pr_url": pr_data.get("html_url"),
                 "pr_number": pr_data.get("number"),
@@ -311,19 +410,22 @@ class GitHubPRCreator:
 
             import jwt
 
-            pem_path = self._settings.resolved_pem_path
-            if not pem_path:
+            pem_content = ""
+            pem_path = getattr(self._settings, "resolved_pem_path", "")
+            if pem_path:
+                p = Path(pem_path)
+                if p.exists():
+                    pem_content = await asyncio.to_thread(p.read_text, encoding="utf-8")
+            if not pem_content:
+                pem_content = (getattr(self._settings, "github_private_key", "") or "").strip()
+            if not pem_content:
                 return None
-            p = Path(pem_path)
-            if not p.exists():
-                return None
-            pem = await asyncio.to_thread(p.read_text, encoding="utf-8")
             payload = {
                 "iat": int(time.time()) - 60,
-                "exp": int(time.time()) + 600,
-                "iss": self._settings.github_app_id,
+                "exp": int(time.time()) + 540,
+                "iss": str(self._settings.github_app_id).strip(),
             }
-            jwt_token = jwt.encode(payload, pem, algorithm="RS256")
+            jwt_token = jwt.encode(payload, pem_content, algorithm="RS256")
             import httpx
 
             async with httpx.AsyncClient(timeout=15) as client:

@@ -175,9 +175,9 @@ flowchart LR
 - Check `config/settings.py` `enable_immutable_test_lock: bool = True` default so operators can inspect/toggle cleanly in ablations without breaking safety defaults.
 
 #### Acceptance & Exit Criteria
-- [x] `poetry run ruff check .`, `ruff format --check .`, and full `pytest` pass (`>= 60%` coverage -> **`463 passed, 0 failed`, `60.13%` coverage**, `10/10` tamper cases & `13/13` `SPEC001`/`SPEC002` adversarial cases blocked).
-- [ ] Rebuilt `dara-api:latest` + `dara_celery_worker` runs live Python, Node/TS, and Go Fail-to-Pass sibling containers cleanly (`repro_verified=True`). *(Pending Docker Desktop daemon start on host: `com.docker.service` stopped).*
-- [ ] `/api/v1/metrics` and Prometheus expose all 6 new metric families cleanly; Grafana `dara-overview` queries succeed with HTTP `200`. *(Unit telemetry + JSON panel validation `[VERIFIED]`; live container scrape pending Docker Desktop).*
+- [x] `poetry run ruff check .`, `ruff format --check .`, and full `pytest` pass (`>= 60%` coverage -> **`473 passed, 0 failed`, `63.49%` coverage**, `10/10` tamper cases & `13/13` `SPEC001`/`SPEC002` adversarial cases blocked).
+- [x] Rebuilt `dara-api:latest` + `dara_celery_worker` runs live Python (`dara-sandbox:latest`), Node/TS (`node:20-alpine`), and Go (`dara-sandbox-golang:latest` pre-warmed go-build cache) Fail-to-Pass sibling containers cleanly (`repro_verified=True`), and rejects live test-file tampering (`test_file_tamper`).
+- [x] `/api/v1/metrics` and Prometheus (`dara_api` + `prometheus` `up`) expose all 6 new metric families cleanly; Grafana `dara-overview` (`14` panels, `POST /api/ds/query` HTTP `200`) queries succeed live.
 - [x] Scorecard saved to `artifacts/measurements/ew1_scorecard.json`; local commit created on `feat/production-readiness-p0-p2`.
 
 #### Minimum Acceptable Risk & Rollback
@@ -224,10 +224,10 @@ flowchart LR
 - Never print `.pem` key contents, installation tokens, or `GITHUB_PAT` into logs, diffs, or PR comments.
 
 #### Acceptance & Exit Criteria
-- [ ] Live Draft PRs (with Proof-Carrying Dossier) observed via real GitHub URLs on disposable test repo.
-- [ ] Signed PR feedback webhook updates `fixes.outcome` in Postgres and increments `dara_pr_outcomes_total`.
-- [ ] `ruff check`, `ruff format --check`, and `pytest` pass (`webhooks.py >= 70%`, `github_pr.py >= 75%`).
-- [ ] Scorecard saved to `artifacts/measurements/ew2_scorecard.json`; local commit created on `feat/production-readiness-p0-p2`.
+- [x] Live Draft PRs (with Proof-Carrying Dossier & attached `tests/regressions/test_dara_*.py`) observed via real GitHub URLs on disposable test repo (`saranraj1/dara-sandbox-target` `#2`, `#3`, `#4`).
+- [x] Signed PR feedback webhook updates `fixes.outcome` (`accepted` on `#2`, `rejected` on `#3` in `0.418s`) in Postgres and increments `dara_pr_outcomes_total` (`merged=1.0`, `closed_rejected=1.0`).
+- [x] `ruff check`, `ruff format --check`, and `pytest` pass (**`473 passed, 0 failed`, `63.49%` coverage**, `webhooks.py` **`78.9%`** >= 70%, `github_pr.py` **`76.45%`** >= 75%).
+- [x] Scorecard saved to `artifacts/measurements/ew2_scorecard.json` (+ live evidence `artifacts/measurements/ew2_live_summary.json`); local commit created on `feat/production-readiness-p0-p2`.
 
 #### Minimum Acceptable Risk & Rollback
 - *Accepted Risk:* Transient GitHub API rate limiting / branch collisions (handled cleanly via `422` existing PR lookup and exponential backoff).

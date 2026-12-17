@@ -1,0 +1,70 @@
+{
+  "target_repo": "saranraj1/dara-sandbox-target",
+  "commit_sha": "5d937506f0e6cbec65a6144c1eb608e6685c4bec5a466d74eb1523563c7a7d5e",
+  "draft_prs": [
+    {
+      "error_class": "KeyError",
+      "error_id": "fd589224-83cc-40ec-8f8e-7af3e7c90178",
+      "pr_number": 2,
+      "expected_outcome": "accepted",
+      "mttr_s": 151.12,
+      "fix_id": "51ce0b2e-f7b2-4942-b0a9-5ea7b4483fb7",
+      "pr_url": "https://github.com/saranraj1/dara-sandbox-target/pull/2",
+      "gh_state": "closed",
+      "gh_merged": true,
+      "gh_draft": false,
+      "files": [
+        "src/rate_limits.py",
+        "tests/regressions/test_dara_51ce0b2e.py"
+      ],
+      "db_outcome": "accepted"
+    },
+    {
+      "error_class": "ZeroDivisionError",
+      "error_id": "57ebf598-83ec-4aa9-9cb9-dc0084f74047",
+      "pr_number": 3,
+      "expected_outcome": "rejected",
+      "mttr_s": 238.82,
+      "fix_id": "4c8649b6-0007-4817-bbae-eb09bc8be80a",
+      "pr_url": "https://github.com/saranraj1/dara-sandbox-target/pull/3",
+      "gh_state": "closed",
+      "gh_merged": false,
+      "gh_draft": true,
+      "files": [
+        "src/billing_ratio.py",
+        "tests/regressions/test_dara_4c8649b6.py"
+      ],
+      "db_outcome": "rejected"
+    },
+    {
+      "error_class": "AttributeError",
+      "error_id": "2f00c2e9-0bda-4398-a02e-c138bbb680cb",
+      "pr_number": 4,
+      "expected_outcome": "pending",
+      "mttr_s": 309.83,
+      "fix_id": "58e41417-05f7-4073-bd0d-6113a44320b9",
+      "pr_url": "https://github.com/saranraj1/dara-sandbox-target/pull/4",
+      "gh_state": "open",
+      "gh_merged": false,
+      "gh_draft": true,
+      "files": [
+        "src/profile_format.py",
+        "tests/regressions/test_dara_58e41417.py"
+      ],
+      "db_outcome": "pending"
+    }
+  ],
+  "mttr_seconds": [
+    151.12,
+    238.82,
+    309.83
+  ],
+  "mttr_p95_s": 309.83,
+  "pr3_feedback_post_latency_s": 0.058,
+  "pr3_feedback_total_latency_s": 0.418,
+  "pr_metric_lines": [
+    "dara_pr_outcomes_total{mode=\"draft_only\",outcome=\"merged\"} 1.0"
+  ],
+  "sandbox_metric_lines": [],
+  "repro_metric_lines": []
+}

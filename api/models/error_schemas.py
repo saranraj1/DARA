@@ -21,9 +21,10 @@ class ErrorIngestRequest(BaseModel):
     service: str | None = None
     environment: Literal["development", "staging", "production"] = "production"
     severity: Literal["low", "medium", "high", "critical"] = "medium"
-    commit_sha: str | None = Field(None, min_length=7, max_length=40)
+    commit_sha: str | None = Field(None, min_length=7, max_length=64)
     branch: str | None = None
     trace_id: str | None = None
+    repro_test_code: str | None = None
 
     @field_validator("commit_sha")
     @classmethod

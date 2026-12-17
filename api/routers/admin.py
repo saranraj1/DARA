@@ -1671,6 +1671,7 @@ class RepoPolicyRequest(BaseModel):
     test_command: str | None = Field(default=None)
     auto_merge_min_confidence: float = Field(default=0.88, ge=0.0, le=1.0)
     require_repro_test: bool = Field(default=True)
+    attach_repro_test: bool = Field(default=True)
     is_active: bool = Field(default=True)
 
 

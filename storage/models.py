@@ -58,7 +58,7 @@ class Error(Base):
     source: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default="direct"
     )  # github_actions | opentelemetry | direct
-    commit_sha: Mapped[str | None] = mapped_column(String(40))
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
     branch: Mapped[str | None] = mapped_column(String(200))
     deploy_id: Mapped[str | None] = mapped_column(String(200))
     trace_id: Mapped[str | None] = mapped_column(String(100))  # OTel trace ID
@@ -526,6 +526,9 @@ class RepoPolicy(Base):
         Float, server_default="0.88", default=0.88, nullable=False
     )
     require_repro_test: Mapped[bool] = mapped_column(
+        Boolean, server_default="true", default=True, nullable=False
+    )
+    attach_repro_test: Mapped[bool] = mapped_column(
         Boolean, server_default="true", default=True, nullable=False
     )
     is_active: Mapped[bool] = mapped_column(

@@ -720,6 +720,7 @@ class PostgresClient:
                 "test_command": row.test_command,
                 "auto_merge_min_confidence": row.auto_merge_min_confidence,
                 "require_repro_test": row.require_repro_test,
+                "attach_repro_test": getattr(row, "attach_repro_test", True),
             }
 
     async def list_repo_policies(self) -> list[dict]:
@@ -744,6 +745,7 @@ class PostgresClient:
                     "test_command": r.test_command,
                     "auto_merge_min_confidence": r.auto_merge_min_confidence,
                     "require_repro_test": r.require_repro_test,
+                    "attach_repro_test": getattr(r, "attach_repro_test", True),
                     "is_active": r.is_active,
                 }
                 for r in rows
@@ -768,6 +770,7 @@ class PostgresClient:
                 test_command=policy.get("test_command"),
                 auto_merge_min_confidence=policy.get("auto_merge_min_confidence", 0.88),
                 require_repro_test=policy.get("require_repro_test", True),
+                attach_repro_test=policy.get("attach_repro_test", True),
                 is_active=policy.get("is_active", True),
             )
             .on_conflict_do_update(
@@ -780,6 +783,7 @@ class PostgresClient:
                     "test_command": policy.get("test_command"),
                     "auto_merge_min_confidence": policy.get("auto_merge_min_confidence", 0.88),
                     "require_repro_test": policy.get("require_repro_test", True),
+                    "attach_repro_test": policy.get("attach_repro_test", True),
                     "is_active": policy.get("is_active", True),
                 },
             )

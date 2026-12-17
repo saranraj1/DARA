@@ -298,6 +298,7 @@ services:
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
       SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      SANDBOX_GO_IMAGE: ${SANDBOX_GO_IMAGE:-dara-sandbox-golang:latest}
       HF_HOME: /home/dara/.cache/huggingface
       TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-local}
@@ -356,6 +357,7 @@ services:
       MINIO_ROOT_PASSWORD: dara_dev_secret
       WORKSPACE_MIRROR_DIR: /var/lib/dara/repos
       SANDBOX_SHARED_DIR: /var/lib/dara/sandbox
+      SANDBOX_GO_IMAGE: ${SANDBOX_GO_IMAGE:-dara-sandbox-golang:latest}
       HF_HOME: /home/dara/.cache/huggingface
       TOKENIZERS_PARALLELISM: "false"
       LLM_MODE: ${LLM_MODE:-local}

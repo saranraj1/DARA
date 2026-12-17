@@ -24,7 +24,7 @@ from config.settings import get_settings
 logger = logging.getLogger(__name__)
 
 _SAFE_REPO_RE = re.compile(r"^[a-zA-Z0-9_.\-]+/[a-zA-Z0-9_.\-]+$")
-_SAFE_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_SAFE_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 
 def safe_join(root: Path, rel_path: str) -> Path:

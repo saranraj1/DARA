@@ -124,9 +124,23 @@ class Orchestrator:
     # Public entry point
     # ──────────────────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _total_pipeline_cost_usd() -> float:
+        try:
+            return sum(
+                float(sample.value)
+                for mf in metrics.pipeline_cost_usd_total.collect()
+                for sample in mf.samples
+                if sample.name == "dara_pipeline_cost_usd_total"
+            )
+        except Exception:
+            return 0.0
+
     async def run(self, error_id: str) -> PipelineResult:
         result = PipelineResult(error_id=error_id, status="started")
         _t0 = time.perf_counter()
+        self._run_t0 = _t0
+        self._run_cost_start = self._total_pipeline_cost_usd()
         metrics.active_pipelines.inc()
         try:
             r = await self._run_pipeline(result)
@@ -179,6 +193,10 @@ class Orchestrator:
         if not error_row:
             result.status = "error_not_found"
             return result
+        raw_payload = getattr(error_row, "raw_payload", None)
+        repro_from_payload = (
+            raw_payload.get("repro_test_code") if isinstance(raw_payload, dict) else None
+        )
         error = {
             "id": str(error_row.id),
             "error_class": error_row.error_class,
@@ -191,6 +209,7 @@ class Orchestrator:
             "commit_sha": error_row.commit_sha,
             "branch": error_row.branch,
             "trace_id": error_row.trace_id,
+            "repro_test_code": repro_from_payload,
         }
         result.stage_reached = "loaded"
         result.stages_completed.append("loaded")
@@ -243,14 +262,21 @@ class Orchestrator:
             except Exception:
                 has_mirror = False
 
+        default_resolved = Path(".").resolve()
+        is_default_repo = workspace_mgr is not None and workspace_mgr._fallback_local in (
+            None,
+            Path("."),
+            default_resolved,
+        )
         if (
             workspace_mgr is not None
             and explicit_repo
             and (has_mirror or policy is not None)
-            and workspace_mgr._fallback_local in (None, Path("."))
+            and is_default_repo
         ):
             maybe_tok = self._github._get_token() if hasattr(self._github, "_get_token") else None
-            token = await maybe_tok if inspect.isawaitable(maybe_tok) else maybe_tok
+            raw_tok = await maybe_tok if inspect.isawaitable(maybe_tok) else maybe_tok
+            token = raw_tok.strip() if isinstance(raw_tok, str) and raw_tok.strip() else None
             # Only attempt remote bare clone when a mirror already exists or a token is present
             if has_mirror or token:
                 try:
@@ -292,13 +318,21 @@ class Orchestrator:
 
     def _set_active_repo_path(self, repo_path: str) -> None:
         """Update active repository path across context, blast-radius, and sandbox helpers."""
+        from context.git_analyzer import GitAnalyzer
+
         self._repo_path = repo_path
         if hasattr(self._builder, "_repo_path"):
             self._builder._repo_path = (
-                Path(repo_path)
+                Path(repo_path).resolve()
                 if isinstance(getattr(self._builder, "_repo_path", None), Path)
                 else repo_path
             )
+        if hasattr(self._builder, "_git") and isinstance(
+            getattr(self._builder, "_git", None), GitAnalyzer
+        ):
+            self._builder._git = GitAnalyzer(repo_path)
+        if hasattr(self._fixer, "_repo_path"):
+            self._fixer._repo_path = Path(repo_path).resolve()
         sandbox = getattr(self._validator, "_sandbox", None)
         if sandbox is not None:
             if hasattr(sandbox, "repo_path"):
@@ -396,9 +430,11 @@ class Orchestrator:
         repro_snippets = [
             t
             for t in (getattr(fix, "suggested_tests", None) or [])
-            if isinstance(t, str) and "def test_" in t
+            if isinstance(t, str) and ("def test_" in t or "test(" in t or "func Test" in t)
         ]
-        repro_test_code = "\n\n".join(repro_snippets) if repro_snippets else None
+        repro_test_code = (
+            "\n\n".join(repro_snippets) if repro_snippets else error.get("repro_test_code")
+        )
         repo_language = (policy or {}).get("language", "python")
         repo_test_cmd = (policy or {}).get("test_command")
         validation = await self._validator.validate(
@@ -556,7 +592,34 @@ class Orchestrator:
 
         pr_created = False
         repo_full_name = self._resolve_github_repo(error.get("service", ""), policy=policy)
+        from validation.sandbox_runner import normalize_language
+
+        resolved_lang = normalize_language(repo_language)
+        if resolved_lang in ("node", "typescript"):
+            sandbox_image = getattr(self._settings, "sandbox_node_image", "node:20-alpine")
+        elif resolved_lang == "go":
+            sandbox_image = getattr(self._settings, "sandbox_go_image", "golang:1.22-alpine")
+        else:
+            sandbox_image = getattr(self._settings, "sandbox_image", "dara-sandbox:latest")
+
+        test_lock_status = (
+            "verified"
+            if getattr(self._settings, "enable_immutable_test_lock", True)
+            else "disabled"
+        )
+        duration_s = round(
+            max(0.0, time.perf_counter() - getattr(self, "_run_t0", time.perf_counter())), 2
+        )
+        cost_usd = round(
+            max(0.0, self._total_pipeline_cost_usd() - getattr(self, "_run_cost_start", 0.0)), 6
+        )
+        attach_repro = bool((policy or {}).get("attach_repro_test", True))
+
         verification_summary = {
+            "commit_sha": error.get("commit_sha") or "",
+            "language": resolved_lang,
+            "sandbox_image": sandbox_image,
+            "test_lock": test_lock_status,
             "used_docker": getattr(validation, "sandbox_used_docker", False),
             "repro_verified": getattr(validation, "repro_verified", False),
             "tests_passed": getattr(validation.test_results, "tests_passed", 0)
@@ -566,6 +629,9 @@ class Orchestrator:
             if validation.test_results
             else 0,
             "blast_risk": result.blast_risk,
+            "llm_provider": getattr(fix, "llm_provider", "unknown"),
+            "duration_s": duration_s,
+            "cost_usd": cost_usd,
         }
 
         if auto_approve:
@@ -593,6 +659,8 @@ class Orchestrator:
                     fix_explanation=f"[AUTO-APPROVED] {fix.fix_explanation}",
                     draft=False,
                     verification_summary=verification_summary,
+                    repro_test_code=repro_test_code,
+                    attach_repro_test=attach_repro,
                 )
                 pr_created = True
                 if pr_info:
@@ -658,6 +726,8 @@ class Orchestrator:
                     fix_explanation=fix.fix_explanation,
                     draft=(repair_mode == "draft_only"),
                     verification_summary=verification_summary,
+                    repro_test_code=repro_test_code,
+                    attach_repro_test=attach_repro,
                 )
                 if pr_info:
                     result.pr_url = pr_info.get("pr_url")

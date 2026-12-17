@@ -66,6 +66,18 @@ async def github_webhook(
 
     logger.info("GitHub webhook received", extra={"event": x_github_event})
 
+    if x_github_event == "pull_request" and payload.get("action") == "closed":
+        from api.routes.webhook_github import _process_pr_event
+
+        background_tasks.add_task(_process_pr_event, payload)
+        return {"status": "accepted", "event": x_github_event, "action": "closed"}
+
+    if x_github_event == "pull_request_review" and payload.get("action") == "submitted":
+        from api.routes.webhook_github import _process_review_event
+
+        background_tasks.add_task(_process_review_event, payload)
+        return {"status": "accepted", "event": x_github_event, "action": "submitted"}
+
     raw_error: dict | None = None
     if x_github_event == "workflow_run":
         raw_error = _gh_parser.parse_workflow_run(payload)

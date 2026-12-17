@@ -57,9 +57,13 @@ async def _verify_github_signature(
     secret = getattr(settings, "github_webhook_secret", "")
 
     if not secret:
-        # Webhook secret not configured — allow (dev mode) but warn loudly
+        env = getattr(settings, "environment", "development")
+        allow_unauth = getattr(settings, "allow_unauth_dev", None)
+        if env in ("production", "staging") or allow_unauth is False:
+            logger.warning("GitHub webhook: GITHUB_WEBHOOK_SECRET not set — failing closed")
+            raise HTTPException(status_code=403, detail="Webhook secret not configured")
         logger.warning(
-            "GitHub webhook: GITHUB_WEBHOOK_SECRET not set — signature verification DISABLED"
+            "GitHub webhook: GITHUB_WEBHOOK_SECRET not set — allowing only in dev opt-in"
         )
         return body
 
