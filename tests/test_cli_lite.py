@@ -454,7 +454,8 @@ def test_dara_autofix_template_workflow_is_valid_yaml():
     assert "jobs" in data
     job = data["jobs"]["dara-lite-verify"]
     steps_txt = "\n".join(str(s.get("run", "")) + str(s.get("uses", "")) for s in job["steps"])
-    assert "dara doctor" in steps_txt
-    assert "dara verify" in steps_txt
+    assert "dara-repair doctor" in steps_txt
+    assert "dara-repair verify" in steps_txt
     assert "actions/upload-artifact" in steps_txt
     assert data["permissions"]["pull-requests"] == "write"
+    assert cli.build_parser().prog == "dara-repair"

@@ -753,7 +753,7 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dara",
+        prog="dara-repair",
         description="DARA Lite CLI — single-command DB-free fix & sandbox verification",
     )
     sub = parser.add_subparsers(dest="command", required=True)

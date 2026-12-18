@@ -620,3 +620,45 @@ class TestSandboxDockerExecutionPaths:
             ),
         ):
             assert await runner2._docker_ok() is False
+
+    def test_spec003_assertion_deleted_blocks_and_allows_replacement(self) -> None:
+        from validation.static_analyzer import analyze_diff_for_spec_gaming
+
+        deleted_diff = (
+            "--- a/tests/test_math.py\n"
+            "+++ b/tests/test_math.py\n"
+            "@@ -1,4 +1,4 @@\n"
+            " def test_add():\n"
+            "-    assert add(2, 2) == 4\n"
+            "+    pass\n"
+        )
+        findings = analyze_diff_for_spec_gaming(deleted_diff, file_path="tests/test_math.py")
+        assert any(
+            f["code"] == "SPEC003"
+            and f["reason"] == "assertion_deleted"
+            and f["severity"] == "error"
+            for f in findings
+        )
+
+        updated_diff = (
+            "--- a/tests/test_math.py\n"
+            "+++ b/tests/test_math.py\n"
+            "@@ -1,4 +1,4 @@\n"
+            " def test_add():\n"
+            "-    assert add(2, 2) == 4\n"
+            "+    assert add(2, 2) == 4  # verified\n"
+        )
+        ok_findings = analyze_diff_for_spec_gaming(updated_diff, file_path="tests/test_math.py")
+        assert not any(f.get("reason") == "assertion_deleted" for f in ok_findings)
+
+    def test_blast_radius_escalation_metric_registered(self) -> None:
+        from monitoring.metrics import blast_radius_escalations_total
+
+        before = blast_radius_escalations_total.labels(
+            risk_level="high", reason="shared_api_contract"
+        )._value.get()
+        blast_radius_escalations_total.labels(risk_level="high", reason="shared_api_contract").inc()
+        after = blast_radius_escalations_total.labels(
+            risk_level="high", reason="shared_api_contract"
+        )._value.get()
+        assert after == before + 1.0

@@ -447,11 +447,27 @@ class Orchestrator:
         result.blast_downstream_count = blast_report.downstream_count
         logger.info("BlastRadius: %s", blast_report.summary())
 
-        # Critical blast radius: escalate immediately (no PR, no auto-approve)
-        if blast_report.risk_level == "critical":
-            result.escalation_trigger = "critical_blast_radius"
+        # Critical blast radius or shared API contract change: escalate & prohibit auto-merge
+        contracts = getattr(blast_report, "shared_api_contracts", None)
+        blast_contract_changed = isinstance(contracts, (list, tuple, set)) and len(contracts) > 0
+        blast_gated = blast_report.risk_level == "critical" or blast_contract_changed
+        if blast_gated:
+            blast_reason = (
+                "critical_blast_radius"
+                if blast_report.risk_level == "critical"
+                else "shared_api_contract"
+            )
+            result.escalation_trigger = blast_reason
+            metrics.blast_radius_escalations_total.labels(
+                risk_level=blast_report.risk_level,
+                reason=blast_reason,
+            ).inc()
             logger.warning(
-                "Orchestrator: CRITICAL blast radius for error=%s — escalating", error_id
+                "Orchestrator: %s blast gate triggered (risk=%s, contracts=%d) for error=%s",
+                blast_reason,
+                blast_report.risk_level,
+                len(blast_report.shared_api_contracts),
+                error_id,
             )
             if getattr(self, "_slack", None) is not None:
                 await self._slack.notify_escalation(
@@ -459,7 +475,7 @@ class Orchestrator:
                     error_class=error["error_class"],
                     service=error.get("service"),
                     reason=(
-                        f"Critical blast radius: {blast_report.warning_message}. "
+                        f"Blast radius gate ({blast_reason}): {blast_report.warning_message}. "
                         f"Downstream: {blast_report.downstream_count} services, "
                         f"API contracts: {blast_report.shared_api_contracts[:3]}"
                     ),
@@ -569,8 +585,8 @@ class Orchestrator:
         elif review.overall_recommendation == "reject" and not result.escalation_trigger:
             result.escalation_trigger = "review_rejected"
 
-        # Gate: critical blast radius prohibits auto-approve
-        if result.blast_risk == "critical" and review.overall_recommendation == "approve":
+        # Gate: critical blast radius or shared API contract modification prohibits auto-approve
+        if blast_gated and review.overall_recommendation == "approve":
             review.overall_recommendation = "approve_with_comments"
 
         logger.info(
@@ -607,7 +623,7 @@ class Orchestrator:
 
         auto_approve = (
             repair_mode == "auto_merge"
-            and result.blast_risk != "critical"
+            and not blast_gated
             and result.escalation_trigger is None
             and review.overall_recommendation == "approve"
             and fix.confidence_retained >= min_conf
@@ -781,10 +797,14 @@ class Orchestrator:
         result.slack_sent = slack_sent
 
         # ── Stage 12: GitHub Draft/Review PR (only if not already created in Stage 10) ─
+        pr_repro_ok = (not require_repro and not repro_test_code) or bool(
+            getattr(validation, "repro_verified", False)
+        )
         should_create_pr = (
             getattr(self, "_github", None) is not None
             and not pr_created
             and bool(validation.passed)
+            and pr_repro_ok
             and (
                 (review.overall_recommendation in ("approve", "approve_with_comments"))
                 if self._settings.enable_reviewer_gate

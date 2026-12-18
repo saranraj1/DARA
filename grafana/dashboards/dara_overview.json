@@ -156,6 +156,16 @@
       "targets": [
         {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (provider, token_type) (increase(dara_llm_tokens_total[24h]))", "legendFormat": "{{provider}} {{token_type}}", "refId": "A"}
       ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Blast-Radius Escalations (24h)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 36},
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (risk_level, reason) (increase(dara_blast_radius_escalations_total[24h]))", "legendFormat": "{{risk_level}} {{reason}}", "refId": "A"}
+      ]
     }
   ]
 }

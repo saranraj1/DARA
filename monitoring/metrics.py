@@ -257,3 +257,9 @@ pipeline_cost_usd_total = Counter(
     "Attributed LLM spend in USD by provider",
     ["provider"],
 )
+
+blast_radius_escalations_total = Counter(
+    "dara_blast_radius_escalations_total",
+    "Fixes escalated or blocked from auto-merge due to critical blast radius or shared API contract changes",
+    ["risk_level", "reason"],  # reason: critical_blast_radius | shared_api_contract
+)

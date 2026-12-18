@@ -94,6 +94,7 @@ gpu = ["torch"]   # Install with: poetry install --extras gpu
 
 [tool.poetry.scripts]
 dara = "cli:main"
+dara-repair = "cli:main"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0.0"

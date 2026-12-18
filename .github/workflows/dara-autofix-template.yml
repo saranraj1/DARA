@@ -98,7 +98,7 @@ jobs:
 
       - name: Run DARA Doctor readiness check
         working-directory: dara-cli
-        run: dara doctor --language "${{ inputs.language || 'python' }}"
+        run: dara-repair doctor --language "${{ inputs.language || 'python' }}"
 
       - name: Run DARA Verify (DB-free Docker sandbox + anti-gaming gate)
         id: verify
@@ -112,7 +112,7 @@ jobs:
           if [ "${{ inputs.open_draft_pr }}" = "true" ] && [ -n "${GITHUB_PAT}" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --open-pr --github-repo ${{ github.repository }}"
           fi
-          dara verify \
+          dara-repair verify \
             --repo ../target-repo \
             --error-json "../target-repo/${{ inputs.error_json_path }}" \
             --language "${{ inputs.language || 'python' }}" \
