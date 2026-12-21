@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-26",
+  "language": "go",
+  "error_class": "index_out_of_range",
+  "message": "panic: runtime error: index out of range [0] with length 0 in LastScore",
+  "stack_trace": "panic: runtime error: index out of range [0] with length 0\npkg/stats/scores.go:6 LastScore",
+  "file_path": "pkg/stats/scores.go",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "polyglot_go"
+}

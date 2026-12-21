@@ -687,18 +687,47 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
 
         github_client = GitHubPRCreator()
 
+    ablation_arm = str(getattr(args, "ablation_arm", None) or "A0")
+    enable_sem = bool(getattr(args, "enable_semantic_retrieval", False))
+    enable_mem = bool(getattr(args, "enable_pattern_memory", False))
+    max_iters = getattr(args, "max_sandbox_iterations", None)
+    use_live_stores = bool(getattr(args, "use_live_stores", False))
+
+    qdrant_client = None
+    neo4j_client = None
+    memory_client = None
+    if use_live_stores:
+        if enable_sem:
+            try:
+                from storage.qdrant_client import get_qdrant
+
+                qdrant_client = get_qdrant()
+            except Exception:
+                qdrant_client = None
+        if enable_mem:
+            try:
+                from agents.memory import PatternMemory
+                from storage.neo4j_client import get_neo4j
+
+                neo4j_client = get_neo4j()
+                memory_client = PatternMemory()
+            except Exception:
+                neo4j_client = None
+                memory_client = None
+
     orch = Orchestrator(
         postgres=mem_pg,
         redis=None,
         llm_router=llm_router,
         repo_path=str(repo_dir),
-        qdrant=None,
-        neo4j=None,
+        qdrant=qdrant_client,
+        neo4j=neo4j_client,
         slack=None,
         github=github_client,
-        memory=None,
-        enable_semantic_retrieval=False,
-        enable_pattern_memory=False,
+        memory=memory_client,
+        enable_semantic_retrieval=enable_sem,
+        enable_pattern_memory=enable_mem,
+        max_sandbox_iterations=max_iters,
     )
 
     t0 = time.perf_counter()
@@ -748,6 +777,7 @@ async def run_verify_async(args: argparse.Namespace) -> dict[str, Any]:
         peak_rss_mib=peak_rss,
         exit_code=exit_code,
     )
+    scorecard["arm_id"] = ablation_arm
     return scorecard
 
 

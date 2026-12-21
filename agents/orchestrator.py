@@ -105,11 +105,13 @@ class Orchestrator:
         memory: Any = _UNSET,
         enable_semantic_retrieval: bool | None = None,
         enable_pattern_memory: bool | None = None,
+        max_sandbox_iterations: int | None = None,
     ) -> None:
         self._pg = postgres
         self._redis = redis
         self._llm = llm_router
         self._settings = get_settings()
+        self._max_sandbox_iterations = max_sandbox_iterations
         self._enable_pattern_memory = (
             self._settings.enable_pattern_memory
             if enable_pattern_memory is None
@@ -504,6 +506,7 @@ class Orchestrator:
             repro_test_code=repro_test_code,
             language=repo_language,
             test_command=repo_test_cmd,
+            max_iterations=getattr(self, "_max_sandbox_iterations", None),
         )
         stage_durations["validation_ms"] = int((time.perf_counter() - _st) * 1000)
         result.validation = validation

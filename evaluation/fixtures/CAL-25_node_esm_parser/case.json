@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-25",
+  "language": "node",
+  "error_class": "null_reference",
+  "message": "TypeError: Cannot read properties of undefined (reading 'split') in parseTags",
+  "stack_trace": "TypeError: Cannot read properties of undefined (reading 'split')\n    at parseTags (src/tags.mjs:3:16)",
+  "file_path": "src/tags.mjs",
+  "line_number": 3,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "polyglot_node"
+}

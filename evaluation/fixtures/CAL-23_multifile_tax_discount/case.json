@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-23",
+  "language": "python",
+  "error_class": "KeyError",
+  "message": "KeyError: 'OR' in src/tax.py get_tax_rate called by src/checkout.py calculate_total",
+  "stack_trace": "File \"src/checkout.py\", line 8, in calculate_total\n    rate = get_tax_rate(region)\nFile \"src/tax.py\", line 7, in get_tax_rate\n    return TAX_RATES[region.upper()]\nKeyError: 'OR'",
+  "file_path": "src/tax.py",
+  "line_number": 7,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "multi_file"
+}

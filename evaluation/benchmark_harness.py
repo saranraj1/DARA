@@ -504,6 +504,62 @@ class BenchmarkHarness:
 # ── EW-4 Executable Live Calibration Harness ───────────────────────────────────
 
 
+@dataclass(frozen=True)
+class AblationConfig:
+    """Controlled Phase R-1 ablation arm configuration."""
+
+    arm_id: str = "A0"
+    enable_semantic_retrieval: bool = False
+    enable_pattern_memory: bool = False
+    max_sandbox_iterations: int | None = None
+    use_live_stores: bool = False
+    description: str = "Baseline local AST/git context only"
+
+
+ABLATION_ARMS: dict[str, AblationConfig] = {
+    "A0": AblationConfig(
+        arm_id="A0",
+        enable_semantic_retrieval=False,
+        enable_pattern_memory=False,
+        max_sandbox_iterations=3,
+        use_live_stores=False,
+        description="Baseline local AST/git context (EW-4 parity)",
+    ),
+    "A1": AblationConfig(
+        arm_id="A1",
+        enable_semantic_retrieval=True,
+        enable_pattern_memory=False,
+        max_sandbox_iterations=3,
+        use_live_stores=True,
+        description="A0 + Qdrant semantic code retrieval",
+    ),
+    "A2": AblationConfig(
+        arm_id="A2",
+        enable_semantic_retrieval=True,
+        enable_pattern_memory=True,
+        max_sandbox_iterations=3,
+        use_live_stores=True,
+        description="A1 + Neo4j BlastRadius & PatternMemory",
+    ),
+    "K1": AblationConfig(
+        arm_id="K1",
+        enable_semantic_retrieval=False,
+        enable_pattern_memory=False,
+        max_sandbox_iterations=1,
+        use_live_stores=False,
+        description="Single-shot sandbox (no self-healing retries, K=1)",
+    ),
+    "K3": AblationConfig(
+        arm_id="K3",
+        enable_semantic_retrieval=False,
+        enable_pattern_memory=False,
+        max_sandbox_iterations=3,
+        use_live_stores=False,
+        description="Self-healing sandbox loop (K=3)",
+    ),
+}
+
+
 @dataclass
 class ExecutableFixture:
     fixture_dir: Path
@@ -675,6 +731,7 @@ async def run_executable_fixture(
     fixture: ExecutableFixture,
     *,
     verify_fn=None,
+    ablation: AblationConfig | None = None,
 ) -> ExecutableRunResult:
     """Execute one fixture through real DARA verification + Docker sandbox."""
     import argparse
@@ -760,6 +817,7 @@ async def run_executable_fixture(
 
             verify_fn = run_verify_async
 
+        arm = ablation or ABLATION_ARMS["A0"]
         args = argparse.Namespace(
             repo=str(work_repo),
             error_json=str(case_file),
@@ -771,6 +829,11 @@ async def run_executable_fixture(
             open_pr=False,
             github_repo=None,
             json=True,
+            ablation_arm=arm.arm_id,
+            enable_semantic_retrieval=arm.enable_semantic_retrieval,
+            enable_pattern_memory=arm.enable_pattern_memory,
+            max_sandbox_iterations=arm.max_sandbox_iterations,
+            use_live_stores=arm.use_live_stores,
         )
         try:
             scorecard = await verify_fn(args)
@@ -945,26 +1008,36 @@ async def run_executable_suite(
     case_ids: set[str] | None = None,
     mode: str = "live_calibration",
     verify_fn=None,
+    ablation: AblationConfig | None = None,
+    retry_spacing_s: float = 0.0,
 ) -> tuple[RunScorecard, list[ExecutableRunResult]]:
     """Run all executable fixtures against live Docker sandboxes and export scorecard."""
+    import asyncio as _asyncio
+
     fixtures = load_executable_fixtures(fixtures_dir, case_ids=case_ids)
     results: list[ExecutableRunResult] = []
     total = len(fixtures)
+    arm = ablation or ABLATION_ARMS["A0"]
+    effective_mode = (
+        mode if mode != "live_calibration" or arm.arm_id == "A0" else f"ablation_{arm.arm_id}"
+    )
     for idx, fx in enumerate(fixtures, start=1):
-        res = await run_executable_fixture(fx, verify_fn=verify_fn)
+        if idx > 1 and retry_spacing_s > 0:
+            await _asyncio.sleep(retry_spacing_s)
+        res = await run_executable_fixture(fx, verify_fn=verify_fn, ablation=arm)
         results.append(res)
         if output_json is not None:
-            export_calibration_json(results, output_json, mode=mode)
+            export_calibration_json(results, output_json, mode=effective_mode)
         print(
-            f"[{idx}/{total}] {res.case_id} ({res.language}) status={res.status} "
+            f"[{idx}/{total}] [{arm.arm_id}] {res.case_id} ({res.language}) status={res.status} "
             f"passed={res.passed} repro={res.repro_verified} docker={res.sandbox_used_docker} "
             f"false_pr={res.false_pr} {res.duration_ms}ms",
             flush=True,
         )
     scorecard = (
-        export_calibration_json(results, output_json, mode=mode)
+        export_calibration_json(results, output_json, mode=effective_mode)
         if output_json is not None
-        else compute_calibration_scorecard(results, mode=mode)
+        else compute_calibration_scorecard(results, mode=effective_mode)
     )
     if output_csv is not None:
         export_calibration_csv(results, output_csv)
@@ -980,6 +1053,18 @@ if __name__ == "__main__":
     parser.add_argument("--output-json", default="artifacts/measurements/ew4_calibration.json")
     parser.add_argument("--output-csv", default="artifacts/measurements/ew4_calibration.csv")
     parser.add_argument("--cases", nargs="*", default=None, help="Optional case IDs to run")
+    parser.add_argument(
+        "--arm",
+        default="A0",
+        choices=sorted(ABLATION_ARMS.keys()),
+        help="Ablation arm (A0, A1, A2, K1, K3)",
+    )
+    parser.add_argument(
+        "--retry-spacing-s",
+        type=float,
+        default=0.0,
+        help="Seconds to sleep between fixtures to avoid LLM RPM spikes",
+    )
     ns = parser.parse_args()
     case_filter = set(ns.cases) if ns.cases else None
     sc, _ = asyncio.run(
@@ -988,6 +1073,8 @@ if __name__ == "__main__":
             output_json=ns.output_json,
             output_csv=ns.output_csv,
             case_ids=case_filter,
+            ablation=ABLATION_ARMS[ns.arm],
+            retry_spacing_s=ns.retry_spacing_s,
         )
     )
     print(json.dumps(sc.to_dict(), indent=2))

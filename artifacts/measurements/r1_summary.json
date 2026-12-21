@@ -1,0 +1,61 @@
+{
+  "arms": [
+    {
+      "arm_id": "A0",
+      "description": "Baseline local AST/git context (EW-4 parity)",
+      "fixable_resolved": 1,
+      "fixable_total": 5,
+      "resolved_pct": 20.0,
+      "repro_verified_pct": 20.0,
+      "false_pr_rate": 0.0,
+      "total_tokens": 27509,
+      "total_cost_usd": 0.004866,
+      "p50_ms": 60918.0,
+      "p95_ms": 288196.0,
+      "fisher_p_vs_a0": null
+    },
+    {
+      "arm_id": "A1",
+      "description": "A0 + Qdrant semantic code retrieval",
+      "fixable_resolved": 1,
+      "fixable_total": 5,
+      "resolved_pct": 20.0,
+      "repro_verified_pct": 20.0,
+      "false_pr_rate": 0.0,
+      "total_tokens": 27879,
+      "total_cost_usd": 0.001735,
+      "p50_ms": 55054.0,
+      "p95_ms": 317802.0,
+      "fisher_p_vs_a0": 1.0
+    },
+    {
+      "arm_id": "A2",
+      "description": "A1 + Neo4j BlastRadius & PatternMemory",
+      "fixable_resolved": 1,
+      "fixable_total": 5,
+      "resolved_pct": 20.0,
+      "repro_verified_pct": 20.0,
+      "false_pr_rate": 0.0,
+      "total_tokens": 28705,
+      "total_cost_usd": 0.001799,
+      "p50_ms": 57096.0,
+      "p95_ms": 309145.0,
+      "fisher_p_vs_a0": 1.0
+    },
+    {
+      "arm_id": "K1",
+      "description": "Single-shot sandbox (no self-healing retries, K=1)",
+      "fixable_resolved": 1,
+      "fixable_total": 4,
+      "resolved_pct": 25.0,
+      "repro_verified_pct": 25.0,
+      "false_pr_rate": 0.0,
+      "total_tokens": 10662,
+      "total_cost_usd": 0.000825,
+      "p50_ms": 27901.0,
+      "p95_ms": 221907.0,
+      "fisher_p_vs_a0": 1.0
+    }
+  ],
+  "pareto_false_pr_zero": true
+}

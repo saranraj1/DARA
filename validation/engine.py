@@ -174,6 +174,7 @@ class ValidationEngine:
         repro_test_code: str | None = None,
         language: str = "python",
         test_command: str | None = None,
+        max_iterations: int | None = None,
     ) -> ValidationReport:
         t0 = time.perf_counter()
         report = ValidationReport(fix_id=fix_id, passed=True)
@@ -196,6 +197,7 @@ class ValidationEngine:
             repro_test_code=repro_test_code,
             language=language,
             test_command=test_command,
+            max_iterations=max_iterations,
         )
 
         report.sandbox_passed = sandbox_result.passed

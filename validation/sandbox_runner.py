@@ -206,6 +206,7 @@ class SandboxRunner:
         language: str = "python",
         test_command: str | None = None,
         allow_test_edits: bool = False,
+        max_iterations: int | None = None,
     ) -> SandboxResult:
         """
         Run the sandbox loop. If `repro_test_code` is supplied, first confirms
@@ -217,7 +218,8 @@ class SandboxRunner:
         last_used_docker = True
         last_test_result = None
         settings = get_settings()
-        max_iter = MAX_ITERATIONS if settings.enable_self_healing else 1
+        default_max = MAX_ITERATIONS if settings.enable_self_healing else 1
+        max_iter = max(1, int(max_iterations)) if max_iterations is not None else default_max
         actual_iterations = 0
         lang = normalize_language(language)
 

@@ -1,0 +1,12 @@
+{
+  "case_id": "CAL-24",
+  "language": "python",
+  "error_class": "ZeroDivisionError",
+  "message": "ZeroDivisionError: division by zero in src/backoff.py compute_jitter called by src/client.py next_delay",
+  "stack_trace": "File \"src/client.py\", line 7, in next_delay\n    return compute_jitter(attempt, max_attempts)\nFile \"src/backoff.py\", line 6, in compute_jitter\n    return round(base_delay / max_attempts, 3)\nZeroDivisionError: division by zero",
+  "file_path": "src/backoff.py",
+  "line_number": 6,
+  "expected_resolved": true,
+  "trap_type": null,
+  "category": "multi_file"
+}
