@@ -794,38 +794,51 @@ class SandboxRunner:
     @staticmethod
     def _apply_diff_in_dir(sb_root: Path, target: Path, unified_diff: str) -> bool:
         """Apply a unified diff strictly via git apply or patch CLI (never append-to-EOF)."""
-        diff_text = unified_diff if unified_diff.endswith("\n") else unified_diff + "\n"
+        diff_lf = unified_diff.replace("\r\n", "\n")
+        if not diff_lf.endswith("\n"):
+            diff_lf += "\n"
+
+        # Match target line endings when target exists on disk (prevents Windows CRLF/LF mismatch).
+        candidates: list[bytes] = [diff_lf.encode("utf-8")]
+        try:
+            raw_target = target.read_bytes()
+            if b"\r\n" in raw_target:
+                candidates.insert(0, diff_lf.replace("\n", "\r\n").encode("utf-8"))
+        except OSError:
+            pass
+
         if shutil.which("git"):
-            proc = subprocess.run(
-                ["git", "apply", "--check", "-"],
-                input=diff_text,
-                capture_output=True,
-                text=True,
-                cwd=str(sb_root),
-                timeout=10,
-            )
-            if proc.returncode == 0:
-                proc2 = subprocess.run(
-                    ["git", "apply", "-"],
-                    input=diff_text,
+            for diff_bytes in candidates:
+                for extra_flags in ([], ["--ignore-whitespace"]):
+                    proc = subprocess.run(
+                        ["git", "apply", *extra_flags, "--check", "-"],
+                        input=diff_bytes,
+                        capture_output=True,
+                        cwd=str(sb_root),
+                        timeout=10,
+                    )
+                    if proc.returncode == 0:
+                        proc2 = subprocess.run(
+                            ["git", "apply", *extra_flags, "-"],
+                            input=diff_bytes,
+                            capture_output=True,
+                            cwd=str(sb_root),
+                            timeout=10,
+                        )
+                        if proc2.returncode == 0:
+                            return True
+
+        if shutil.which("patch"):
+            for diff_bytes in candidates:
+                proc = subprocess.run(
+                    ["patch", "-p1", "-N", "--batch"],
+                    input=diff_bytes,
                     capture_output=True,
-                    text=True,
                     cwd=str(sb_root),
                     timeout=10,
                 )
-                return proc2.returncode == 0
-
-        if shutil.which("patch"):
-            proc = subprocess.run(
-                ["patch", "-p1", "-N", "--batch"],
-                input=diff_text,
-                capture_output=True,
-                text=True,
-                cwd=str(sb_root),
-                timeout=10,
-            )
-            if proc.returncode == 0:
-                return True
+                if proc.returncode == 0:
+                    return True
         return False
 
     @staticmethod
