@@ -21,6 +21,7 @@ coverage.xml
 .dara_sandbox/
 verify_server.py
 *.log
+metrics_results/*.txt
 
 # IDE
 .vscode/
