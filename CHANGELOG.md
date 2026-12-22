@@ -7,6 +7,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.2.0] — 2026-12-22
+
+### Added
+- **Tamper-Proof Verification Integrity:** Pre/post SHA-256 test-file locking (`TamperBlockedError` in `validation/sandbox_runner.py`), anti-spec-gaming diff guards (`SPEC001` exception swallowing, `SPEC002` test skip injection, `SPEC003` `assertion_deleted` / `assertion_suppressed` in `validation/static_analyzer.py`), and polyglot Fail-to-Pass containers (`dara-sandbox:latest`, `node:20-alpine`, `dara-sandbox-golang:latest`).
+- **Headless Lite CLI (`dara-repair`):** DB-free `dara-repair doctor` and `dara-repair verify` commands (`cli.py`, `pyproject.toml`) plus reusable GitHub Action template (`.github/workflows/dara-autofix-template.yml`).
+- **Proof-Carrying Draft PRs & Webhook RLHF:** Machine-verifiable Verification Dossier with atomic regression test attachment (`output/github_pr.py`), SHA-256 `commit_sha` migration (`007_sha256_and_attach_repro.py`), and fail-closed HMAC-SHA256 PR feedback webhooks.
+- **Blast-Radius Contract Gating & Telemetry:** `shared_api_contract` + `critical` blast-radius gating in `agents/orchestrator.py`, `dara_blast_radius_escalations_total` + 6 `EW-1` Prometheus metrics in `monitoring/metrics.py`, Grafana `dara_overview.json` panels (`id: 12..15`), and `artisan-admin` Verification & Telemetry Drawer.
+- **Phase `R-1` Ablation Harness:** `evaluation/run_r1_ablations.py`, `AblationConfig` (`A0`, `A1`, `A2`, `K1`, `K3`), Fisher exact comparison, and executable fixtures `CAL-01`–`CAL-26`.
+
+### Fixed
+- `SandboxRunner._apply_diff_in_dir`: switched `git apply` / `patch` stdin from `text=True` to binary `bytes` matching target file line endings (`\r\n` vs `\n`), fixing Windows CRLF/LF patch application failures.
+- Open-source hygiene: untracked raw local console dumps (`metrics_results/*.txt`) via `.gitignore`.
+
+---
+
 ## [Unreleased]
 
 ### Security

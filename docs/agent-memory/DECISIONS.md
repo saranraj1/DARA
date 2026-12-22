@@ -23,3 +23,11 @@
 ## ADR-006: Stage 12 PR Validation Gate & Stale-JWT Guard
 - **Context:** Stage 12 (`agents/orchestrator.py`) previously checked only `review.overall_recommendation` and could open a GitHub PR / reset `fix.outcome` when `validation.passed=False`; `Orchestrator` also omitted `await` on `self._github._get_token()`; `output/github_pr.py` failed on new-file diffs and `422` existing open PRs; and `artisan-admin` `isAuthenticated()` rendered an empty shell and fired 401 calls for stale expired localStorage JWTs.
 - **Decision:** Required `bool(validation.passed)` in `should_create_pr`, awaited `_get_token()`, handled `file_exists=False`/`-p0`/`patch`/existing-`422`-PR reuse in `GitHubPRCreator`, and added local JWT `exp` validation to `isAuthenticated()`.
+
+## ADR-007: Binary Unified-Diff Stdin & Target Line-Ending Matching
+- **Context:** Real-usage testing on Windows showed `SandboxRunner._apply_diff_in_dir` passing `text=True` to `subprocess.run(["git", "apply", ...])`, which caused Windows Python to translate `\n` to `\r\n` on stdin and fail against LF-encoded repository files.
+- **Decision:** Pass raw `bytes` (`text=False`) to `git apply` and `patch`, normalize diff newlines to match the target file's existing line endings (`\r\n` vs `\n`), and include a `--ignore-whitespace` fallback.
+
+## ADR-008: Controlled Phase `R-1` Ablation Parameterization
+- **Context:** `cli.py:run_verify_async` previously hardcoded `enable_semantic_retrieval=False` and `enable_pattern_memory=False`, and `SandboxRunner.run` read `enable_self_healing` only from global settings.
+- **Decision:** Introduce `AblationConfig` / `ABLATION_ARMS` (`A0`, `A1`, `A2`, `K1`, `K3`) in `evaluation/benchmark_harness.py`, thread `max_iterations` / `max_sandbox_iterations` through `Orchestrator` -> `ValidationEngine` -> `SandboxRunner`, and wire optional live `Qdrant`/`Neo4j` store toggles in `cli.py` without mutating global settings.

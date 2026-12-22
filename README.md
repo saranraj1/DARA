@@ -141,8 +141,18 @@ DARA includes a high-fidelity React-based administration console ([artisan-admin
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/saranraj1/DARA.git
-cd DARA
+git clone https://github.com/saranraj1/DARA-v2.git
+cd DARA-v2
+```
+
+### Lite CLI (`dara-repair`) — Single-Command DB-Free Verification
+
+Run DARA's full verification oracle (`Debugger -> Fixer -> Anti-Gaming Docker Sandbox -> Reviewer -> Verification Dossier`) locally or in CI without booting the 12-container Compose stack:
+
+```bash
+poetry install
+poetry run dara-repair doctor --language python
+poetry run dara-repair verify --repo /path/to/repo --error-json error.json --repro-test repro_test.py
 ```
 
 ### 2. Configure Environment
